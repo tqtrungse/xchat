@@ -11,7 +11,9 @@ var (
 	// ErrAlreadyExists means that a user with the same ID exists.
 	ErrAlreadyExists = errors.New("user already exists")
 
-	// ErrUniqueConflict means that another user has the same username or
-	// phone hash.
-	ErrUniqueConflict = errors.New("user unique value conflicts with another user")
+	// ErrUsernameConflict means that another user has the same username.
+	ErrUsernameConflict = errors.New("username conflicts with another user")
+
+	// ErrPhoneConflict means that another user has the same phone hash.
+	ErrPhoneConflict = errors.New("phone hash conflicts with another user")
 )

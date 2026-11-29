@@ -12,13 +12,13 @@ import (
 )
 
 type User struct {
-	ID           user.ID `gorm:"primaryKey;autoIncrement:false"`
-	ExternalID   string
-	Username     string
-	PasswordHash []byte
-	PhoneHash    []byte
-	PhoneTail    uint16
-	State        user.State
-	CreatedAt    time.Time `gorm:"->"`
-	UpdatedAt    time.Time `gorm:"<-:update"`
+	ID               user.ID `gorm:"primaryKey;autoIncrement:false"`
+	ExternalID       string
+	Username         string
+	PasswordHash     []byte
+	PhoneHash        []byte
+	State            user.State
+	AllowSearchPhone bool
+	CreatedAt        time.Time `gorm:"->"`
+	UpdatedAt        time.Time `gorm:"<-:update"`
 }

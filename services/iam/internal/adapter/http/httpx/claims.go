@@ -18,6 +18,11 @@ import (
 type Claims struct {
 	// UserID is the ID of the user in IAM. The identity provider adds it.
 	UserID string `json:"user_id"`
+
+	// PhoneHash is the HMAC-SHA256 of the phone number, truncated to 128 bits.
+	// In the token, it is a string in standard base64. The identity provider
+	// makes it after the user proves the phone number with a one-time code.
+	PhoneHash []byte `json:"phone_hash"`
 }
 
 type contextKey uint8
@@ -46,6 +51,18 @@ func ClaimsFromContext(c *gin.Context) (*jwt.ExtClaims[Claims], bool) {
 	}
 	claims, exists := value.(*jwt.ExtClaims[Claims])
 	return claims, exists
+}
+
+// AuthenticatedPhoneHash gives the phone hash in the claims that the
+// authentication middleware attached to the request. It returns nil if the
+// claims are missing or have no phone hash. The caller must not change the
+// result, because the claims keep it.
+func AuthenticatedPhoneHash(c *gin.Context) []byte {
+	claims, exists := ClaimsFromContext(c)
+	if !exists || claims == nil {
+		return nil
+	}
+	return claims.Extension.PhoneHash
 }
 
 // AuthenticatedUserID gives the numeric ID of the user and the "sub" claim of

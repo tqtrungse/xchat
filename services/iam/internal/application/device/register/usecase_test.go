@@ -41,8 +41,11 @@ func TestDeviceRegisterValidate(t *testing.T) {
 	peerErr := errors.New("invalid peer public key")
 
 	for _, test := range []struct {
-		name       string
-		userID     user.ID
+		name   string
+		userID user.ID
+		// phoneHash is the phone hash of the claims. If it is nil, the case uses
+		// a valid one. To test an empty phone hash, use []byte{}.
+		phoneHash  []byte
 		prepare    func(req *Request)
 		deriverErr error
 		wantErr    error
@@ -103,20 +106,22 @@ func TestDeviceRegisterValidate(t *testing.T) {
 		{
 			// user.IsValidPhoneHash has the length limits. An empty value is
 			// never valid, so this case checks that validateInput calls it.
-			name:   "empty phone hash",
-			userID: 1,
-			prepare: func(req *Request) {
-				req.PhoneHash = nil
-			},
-			wantErr: ErrRequestInvalid,
+			name:      "empty phone hash",
+			userID:    1,
+			phoneHash: []byte{},
+			wantErr:   ErrRequestInvalid,
 		},
 		{
-			name:   "zero phone tail",
-			userID: 1,
-			prepare: func(req *Request) {
-				req.PhoneTail = 0
-			},
-			wantErr: ErrRequestInvalid,
+			name:      "short phone hash",
+			userID:    1,
+			phoneHash: bytes.Repeat([]byte{'h'}, testPhoneHashLength-1),
+			wantErr:   ErrRequestInvalid,
+		},
+		{
+			name:      "long phone hash",
+			userID:    1,
+			phoneHash: bytes.Repeat([]byte{'h'}, testPhoneHashLength+1),
+			wantErr:   ErrRequestInvalid,
 		},
 		{
 			// device.IsValidName has the length limits. An empty value is never
@@ -149,7 +154,8 @@ func TestDeviceRegisterValidate(t *testing.T) {
 			t.Parallel()
 
 			keyDeriver := registermocks.NewMockKeyDeriver(gomock.NewController(t))
-			keyDeriver.EXPECT().
+			keyDeriver.
+				EXPECT().
 				ValidatePeerPub(gomock.Any()).
 				Return(test.deriverErr).
 				AnyTimes()
@@ -159,8 +165,17 @@ func TestDeviceRegisterValidate(t *testing.T) {
 				test.prepare(req)
 			}
 
+			phoneHash := test.phoneHash
+			if phoneHash == nil {
+				phoneHash = validPhoneHash()
+			}
+
+			identity := Identity{
+				UserID:    test.userID,
+				PhoneHash: phoneHash,
+			}
 			register := Usecase{keyDeriver: keyDeriver}
-			validationErr := register.validateInput(test.userID, req)
+			validationErr := register.validateInput(identity, req)
 			if test.wantErr == nil {
 				require.NoError(t, validationErr)
 				return
@@ -184,7 +199,7 @@ func TestDeviceRegisterRegisterRejectsInvalidKey(t *testing.T) {
 	req := validRegisterRequest(publicKey)
 	req.DeviceIdentityPub = bytes.Repeat([]byte{0}, ed25519.PublicKeySize)
 
-	resp, err := f.register.Register(context.Background(), 1, testExternalID, req)
+	resp, err := f.register.Register(t.Context(), testIdentity(), req)
 	require.ErrorIs(t, err, ErrRequestInvalid)
 	require.ErrorIs(t, err, ticket.ErrIdentityPubInvalid)
 	require.Nil(t, resp)
@@ -198,15 +213,11 @@ func TestDeviceRegisterRegisterExistingUserCredentialError(t *testing.T) {
 	require.NoError(t, err)
 
 	req := validRegisterRequest(publicKey)
-	storedUser := &user.Info{
-		ID:        1,
-		Username:  req.Username,
-		PhoneHash: req.PhoneHash,
-		PhoneTail: req.PhoneTail,
-		State:     user.StateActive,
-	}
+	storedUser := activeStoredUser(req)
 	otherUsername := *storedUser
 	otherUsername.Username = "other"
+	otherPhoneHash := *storedUser
+	otherPhoneHash.PhoneHash = bytes.Repeat([]byte{'x'}, testPhoneHashLength)
 
 	for _, test := range []struct {
 		name       string
@@ -231,15 +242,21 @@ func TestDeviceRegisterRegisterExistingUserCredentialError(t *testing.T) {
 			storedUser: &otherUsername,
 			wantErr:    ErrRequestInvalid,
 		},
+		{
+			name:       "phone hash mismatch",
+			storedUser: &otherPhoneHash,
+			wantErr:    ErrRequestInvalid,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newRegisterFixture(t, nil, nil)
 			f.expectRead(false, test.storedUser, nil)
-			f.passwordHasher.EXPECT().
+			f.passwordHasher.
+				EXPECT().
 				Verify(gomock.Any(), req.Password, test.storedUser.PasswordHash).
 				Return(test.verifyErr)
 
-			resp, err := f.register.Register(context.Background(), 1, testExternalID, req)
+			resp, err := f.register.Register(t.Context(), testIdentity(), req)
 			require.ErrorIs(t, err, test.wantErr)
 			require.NotErrorIs(t, err, ErrInternal)
 			require.Nil(t, resp)
@@ -253,11 +270,39 @@ const (
 	// stores it as the external ID of a new user.
 	testExternalID = "auth0|external-1"
 
-	// testPhoneHashLength is the length of a phone hash that the client sends:
-	// HMAC-SHA256 truncated to 128 bits. The user package does not export its
+	// testPhoneHashLength is the length of the phone hash in the claims of the
+	// token: HMAC-SHA256 truncated to 128 bits. The user package does not export its
 	// limit. The tests of the user package check the limit.
 	testPhoneHashLength = 16
 )
+
+// validPhoneHash gives a phone hash that validateInput accepts. It stands for
+// the phone hash in the claims of the token.
+func validPhoneHash() []byte {
+	return bytes.Repeat([]byte{'h'}, testPhoneHashLength)
+}
+
+// testIdentity gives the identity of the token in the tests: user 1,
+// testExternalID, and validPhoneHash.
+func testIdentity() Identity {
+	return Identity{
+		UserID:     1,
+		ExternalID: testExternalID,
+		PhoneHash:  validPhoneHash(),
+	}
+}
+
+// activeStoredUser gives the user that the user reader returns for req: an
+// active user with the username of req and the phone hash of the claims. Thus,
+// the credential check of Register passes for this user.
+func activeStoredUser(req *Request) *user.Info {
+	return &user.Info{
+		ID:        1,
+		Username:  req.Username,
+		PhoneHash: validPhoneHash(),
+		State:     user.StateActive,
+	}
+}
 
 // validRegisterRequest gives a request that validateInput accepts. The device
 // name has the form that a real client sends: the model and the OS name, with
@@ -266,8 +311,6 @@ func validRegisterRequest(publicKey ed25519.PublicKey) *Request {
 	return &Request{
 		Username:          "username",
 		Password:          bytes.Repeat([]byte{'p'}, sha256.Size),
-		PhoneHash:         bytes.Repeat([]byte{'h'}, testPhoneHashLength),
-		PhoneTail:         123,
 		DeviceName:        "iPhone 15 iOS 18",
 		DeviceIdentityPub: publicKey,
 		DevicePeerPub:     bytes.Repeat([]byte{1}, 32),
@@ -283,8 +326,7 @@ func TestDeviceRegisterValidateUserPassword(t *testing.T) {
 
 	storedUser := user.Info{
 		Username:  "username",
-		PhoneHash: bytes.Repeat([]byte{'h'}, testPhoneHashLength),
-		PhoneTail: 123,
+		PhoneHash: validPhoneHash(),
 	}
 	cause := errors.New("bcrypt: hash is corrupted")
 
@@ -321,7 +363,8 @@ func TestDeviceRegisterValidateUserPassword(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			passwordHasher := registermocks.NewMockPasswordHasher(gomock.NewController(t))
-			passwordHasher.EXPECT().
+			passwordHasher.
+				EXPECT().
 				Verify(gomock.Any(), gomock.Any(), storedUser.PasswordHash).
 				Return(test.verifyErr)
 
@@ -330,9 +373,8 @@ func TestDeviceRegisterValidateUserPassword(t *testing.T) {
 				passwordHasher: passwordHasher,
 			}
 			req := validRegisterRequest(nil)
-			req.PhoneHash = storedUser.PhoneHash
 
-			err := register.verifyCredentials(context.Background(), &storedUser, req)
+			err := register.verifyCredentials(t.Context(), &storedUser, storedUser.PhoneHash, req)
 			if test.wantErr == nil {
 				require.NoError(t, err)
 				return
@@ -377,11 +419,12 @@ func TestDeviceRegisterRegisterPasswordHashError(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			f := newRegisterFixture(t, nil, nil)
 			f.expectRead(false, nil, nil)
-			f.passwordHasher.EXPECT().
+			f.passwordHasher.
+				EXPECT().
 				Hash(gomock.Any(), req.Password).
 				Return(nil, test.hashErr)
 
-			resp, regErr := f.register.Register(context.Background(), 1, testExternalID, req)
+			resp, regErr := f.register.Register(t.Context(), testIdentity(), req)
 			require.ErrorIs(t, regErr, test.wantErr)
 			require.NotErrorIs(t, regErr, cause, "the cause must not reach the client")
 			require.Nil(t, resp)
@@ -395,11 +438,14 @@ func TestDeviceRegisterCreateUser(t *testing.T) {
 	f := newRegisterFixture(t, nil, nil)
 	req := validRegisterRequest(nil)
 
-	require.NoError(t, f.register.createUser(context.Background(), 7, testExternalID, []byte("hash"), req))
+	identity := testIdentity()
+	identity.UserID = 7
+	require.NoError(t, f.register.createUser(t.Context(), identity, []byte("hash"), req))
 	require.Len(t, f.users, 1)
 	require.Equal(t, user.ID(7), f.users[0].ID)
 	require.Equal(t, testExternalID, f.users[0].ExternalID)
 	require.Equal(t, []byte("hash"), f.users[0].PasswordHash)
+	require.Equal(t, validPhoneHash(), f.users[0].PhoneHash)
 }
 
 type registerFixture struct {
@@ -443,13 +489,15 @@ func newRegisterFixture(t *testing.T, userWriterErr, deviceWriterErr error) *reg
 	}
 
 	db := sqlmocks.NewMockDB(ctrl)
-	db.EXPECT().
+	db.
+		EXPECT().
 		WithDB(gomock.Any(), sql.TxSourcePrimary, gomock.Any()).
 		DoAndReturn(func(ctx context.Context, _ sql.TxSource, fn func(context.Context) error) error {
 			return fn(ctx)
 		}).
 		AnyTimes()
-	db.EXPECT().
+	db.
+		EXPECT().
 		Transaction(gomock.Any(), sql.TxSourcePrimary, gomock.Any()).
 		DoAndReturn(func(ctx context.Context, _ sql.TxSource, fn func(context.Context) error) error {
 			err := fn(ctx)
@@ -460,22 +508,26 @@ func newRegisterFixture(t *testing.T, userWriterErr, deviceWriterErr error) *reg
 		}).
 		AnyTimes()
 
-	f.keyDeriver.EXPECT().
+	f.keyDeriver.
+		EXPECT().
 		ValidatePeerPub(gomock.Any()).
 		Return(nil).
 		AnyTimes()
-	f.intGenerator.EXPECT().
+	f.intGenerator.
+		EXPECT().
 		Next().
 		Return(uint64(42), nil).
 		AnyTimes()
-	f.userWriter.EXPECT().
+	f.userWriter.
+		EXPECT().
 		Create(gomock.Any(), gomock.Any()).
 		DoAndReturn(func(_ context.Context, info user.Info) error {
 			f.users = append(f.users, info)
 			return userWriterErr
 		}).
 		AnyTimes()
-	f.deviceWriter.EXPECT().
+	f.deviceWriter.
+		EXPECT().
 		Create(gomock.Any(), gomock.Any()).
 		DoAndReturn(func(_ context.Context, info device.Info) error {
 			f.devices = append(f.devices, info)
@@ -497,7 +549,8 @@ func newRegisterFixture(t *testing.T, userWriterErr, deviceWriterErr error) *reg
 }
 
 func (f *registerFixture) expectRead(locking bool, info *user.Info, err error) {
-	f.userReader.EXPECT().
+	f.userReader.
+		EXPECT().
 		Get(gomock.Any(), gomock.Any(), locking).
 		Return(info, err)
 }
@@ -507,13 +560,7 @@ func TestDeviceRegisterRegisterLocksExistingUser(t *testing.T) {
 	require.NoError(t, err)
 
 	req := validRegisterRequest(publicKey)
-	activeUser := &user.Info{
-		ID:        1,
-		Username:  req.Username,
-		PhoneHash: req.PhoneHash,
-		PhoneTail: req.PhoneTail,
-		State:     user.StateActive,
-	}
+	activeUser := activeStoredUser(req)
 
 	for _, test := range []struct {
 		name           string
@@ -533,8 +580,7 @@ func TestDeviceRegisterRegisterLocksExistingUser(t *testing.T) {
 			locked: &user.Info{
 				ID:         1,
 				Username:   req.Username,
-				PhoneHash:  req.PhoneHash,
-				PhoneTail:  req.PhoneTail,
+				PhoneHash:  validPhoneHash(),
 				State:      user.StateActive,
 				NumDevices: 5,
 			},
@@ -545,8 +591,7 @@ func TestDeviceRegisterRegisterLocksExistingUser(t *testing.T) {
 			locked: &user.Info{
 				ID:        1,
 				Username:  req.Username,
-				PhoneHash: req.PhoneHash,
-				PhoneTail: req.PhoneTail,
+				PhoneHash: validPhoneHash(),
 				State:     user.StateLocked,
 			},
 			wantErr: ErrUserLocked,
@@ -561,11 +606,12 @@ func TestDeviceRegisterRegisterLocksExistingUser(t *testing.T) {
 			f := newRegisterFixture(t, nil, nil)
 			f.expectRead(false, activeUser, nil)
 			f.expectRead(true, test.locked, nil)
-			f.passwordHasher.EXPECT().
+			f.passwordHasher.
+				EXPECT().
 				Verify(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(nil)
 
-			resp, regErr := f.register.Register(context.Background(), 1, testExternalID, req)
+			resp, regErr := f.register.Register(t.Context(), testIdentity(), req)
 			require.Len(t, f.devices, test.wantDeviceSize)
 			if test.wantErr != nil {
 				require.ErrorIs(t, regErr, test.wantErr)
@@ -604,19 +650,25 @@ func TestDeviceRegisterRegisterNewUser(t *testing.T) {
 			wantErr:       ErrBusy,
 		},
 		{
-			name:          "another user has the same username or phone",
-			userWriterErr: fmt.Errorf("%w: duplicate entry", user.ErrUniqueConflict),
+			name:          "another user has the same username",
+			userWriterErr: fmt.Errorf("%w: duplicate entry", user.ErrUsernameConflict),
 			wantErr:       ErrUserExists,
+		},
+		{
+			name:          "another user has the same phone",
+			userWriterErr: fmt.Errorf("%w: duplicate entry", user.ErrPhoneConflict),
+			wantErr:       ErrPhoneExists,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newRegisterFixture(t, test.userWriterErr, nil)
 			f.expectRead(false, nil, nil)
-			f.passwordHasher.EXPECT().
+			f.passwordHasher.
+				EXPECT().
 				Hash(gomock.Any(), req.Password).
 				Return([]byte("hash"), nil)
 
-			resp, regErr := f.register.Register(context.Background(), 1, testExternalID, req)
+			resp, regErr := f.register.Register(t.Context(), testIdentity(), req)
 			if test.wantErr != nil {
 				require.ErrorIs(t, regErr, test.wantErr)
 				require.Nil(t, resp)
@@ -638,13 +690,7 @@ func TestDeviceRegisterRegisterReadError(t *testing.T) {
 	require.NoError(t, err)
 
 	req := validRegisterRequest(publicKey)
-	activeUser := &user.Info{
-		ID:        1,
-		Username:  req.Username,
-		PhoneHash: req.PhoneHash,
-		PhoneTail: req.PhoneTail,
-		State:     user.StateActive,
-	}
+	activeUser := activeStoredUser(req)
 	cause := errors.New("driver: connection reset")
 	lockConflict := fmt.Errorf("%w: mysql error 1205", sql.ErrLockConflict)
 
@@ -681,13 +727,14 @@ func TestDeviceRegisterRegisterReadError(t *testing.T) {
 				f.expectRead(false, nil, test.firstErr)
 			} else {
 				f.expectRead(false, activeUser, nil)
-				f.passwordHasher.EXPECT().
+				f.passwordHasher.
+					EXPECT().
 					Verify(gomock.Any(), gomock.Any(), gomock.Any()).
 					Return(nil)
 				f.expectRead(true, nil, test.lockingErr)
 			}
 
-			resp, regErr := f.register.Register(context.Background(), 1, testExternalID, req)
+			resp, regErr := f.register.Register(t.Context(), testIdentity(), req)
 			require.ErrorIs(t, regErr, test.wantErr)
 			require.NotErrorIs(t, regErr, cause, "the cause must not reach the client")
 			require.Nil(t, resp)
@@ -701,13 +748,7 @@ func TestDeviceRegisterRegisterDeviceError(t *testing.T) {
 	require.NoError(t, err)
 
 	req := validRegisterRequest(publicKey)
-	activeUser := &user.Info{
-		ID:        1,
-		Username:  req.Username,
-		PhoneHash: req.PhoneHash,
-		PhoneTail: req.PhoneTail,
-		State:     user.StateActive,
-	}
+	activeUser := activeStoredUser(req)
 	cause := errors.New("driver: connection reset")
 
 	for _, test := range []struct {
@@ -735,11 +776,12 @@ func TestDeviceRegisterRegisterDeviceError(t *testing.T) {
 			f := newRegisterFixture(t, nil, test.deviceErr)
 			f.expectRead(false, activeUser, nil)
 			f.expectRead(true, activeUser, nil)
-			f.passwordHasher.EXPECT().
+			f.passwordHasher.
+				EXPECT().
 				Verify(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(nil)
 
-			resp, regErr := f.register.Register(context.Background(), 1, testExternalID, req)
+			resp, regErr := f.register.Register(t.Context(), testIdentity(), req)
 			require.ErrorIs(t, regErr, test.wantErr)
 			require.NotErrorIs(t, regErr, cause, "the cause must not reach the client")
 			require.Nil(t, resp)
@@ -762,7 +804,7 @@ func TestDeviceRegisterMapReadErrorLogLevel(t *testing.T) {
 		{
 			name: "database error",
 			makeCtx: func() (context.Context, context.CancelFunc) {
-				return context.WithCancel(context.Background())
+				return context.WithCancel(t.Context())
 			},
 			readErr:   errors.New("connection refused"),
 			wantErr:   ErrInternal,
@@ -771,7 +813,7 @@ func TestDeviceRegisterMapReadErrorLogLevel(t *testing.T) {
 		{
 			name: "client canceled",
 			makeCtx: func() (context.Context, context.CancelFunc) {
-				ctx, cancel := context.WithCancel(context.Background())
+				ctx, cancel := context.WithCancel(t.Context())
 				cancel()
 				return ctx, cancel
 			},
@@ -782,7 +824,7 @@ func TestDeviceRegisterMapReadErrorLogLevel(t *testing.T) {
 		{
 			name: "server deadline",
 			makeCtx: func() (context.Context, context.CancelFunc) {
-				return context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+				return context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 			},
 			readErr:   context.DeadlineExceeded,
 			wantErr:   ErrBusy,
@@ -851,11 +893,12 @@ func TestDeviceRegisterRegisterTransactionError(t *testing.T) {
 			f := newRegisterFixture(t, nil, nil)
 			f.commitErr = test.commitErr
 			f.expectRead(false, nil, nil)
-			f.passwordHasher.EXPECT().
+			f.passwordHasher.
+				EXPECT().
 				Hash(gomock.Any(), req.Password).
 				Return([]byte("hash"), nil)
 
-			resp, regErr := f.register.Register(context.Background(), 1, testExternalID, req)
+			resp, regErr := f.register.Register(t.Context(), testIdentity(), req)
 			require.ErrorIs(t, regErr, test.wantErr)
 			require.NotErrorIs(t, regErr, test.commitErr, "the cause must not reach the client")
 			require.Nil(t, resp)
@@ -882,13 +925,7 @@ func TestDeviceRegisterRegisterDeadline(t *testing.T) {
 	require.NoError(t, err)
 
 	req := validRegisterRequest(publicKey)
-	activeUser := &user.Info{
-		ID:        1,
-		Username:  req.Username,
-		PhoneHash: req.PhoneHash,
-		PhoneTail: req.PhoneTail,
-		State:     user.StateActive,
-	}
+	activeUser := activeStoredUser(req)
 	driverErr := errors.New("driver: invalid connection")
 
 	for _, test := range []struct {
@@ -936,21 +973,23 @@ func TestDeviceRegisterRegisterDeadline(t *testing.T) {
 				f.expectRead(false, nil, test.firstReadErr)
 			case test.existingUser:
 				f.expectRead(false, activeUser, nil)
-				f.passwordHasher.EXPECT().
+				f.passwordHasher.
+					EXPECT().
 					Verify(gomock.Any(), req.Password, activeUser.PasswordHash).
 					Return(nil)
 				f.expectRead(true, activeUser, nil)
 			default:
 				f.expectRead(false, nil, nil)
-				f.passwordHasher.EXPECT().
+				f.passwordHasher.
+					EXPECT().
 					Hash(gomock.Any(), req.Password).
 					Return([]byte("hash"), nil)
 			}
 
-			ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 			defer cancel()
 
-			resp, regErr := f.register.Register(ctx, 1, testExternalID, req)
+			resp, regErr := f.register.Register(ctx, testIdentity(), req)
 			require.ErrorIs(t, regErr, test.wantErr)
 			require.NotErrorIs(t, regErr, driverErr, "the cause must not reach the client")
 			require.Nil(t, resp)

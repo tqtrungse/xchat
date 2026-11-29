@@ -53,7 +53,7 @@ func Test_UserReader_Get(t *testing.T) {
 	_, _ = rand.Read(phoneHash)
 
 	selectQuery := strings.Join([]string{
-		"SELECT users.id,users.external_id,users.username,users.password_hash,users.phone_hash,users.phone_tail,users.state,COUNT(devices.id) AS num_devices,users.created_at,users.updated_at",
+		"SELECT users.id,users.external_id,users.username,users.password_hash,users.phone_hash,users.state,users.allow_search_phone,COUNT(devices.id) AS num_devices,users.created_at,users.updated_at",
 		"FROM `users`",
 		"LEFT JOIN devices ON users.id = devices.user_id AND devices.deleted_at IS NULL",
 		"WHERE users.id = ?",
@@ -66,8 +66,8 @@ func Test_UserReader_Get(t *testing.T) {
 		"username",
 		"password_hash",
 		"phone_hash",
-		"phone_tail",
 		"state",
+		"allow_search_phone",
 		"num_devices",
 	}
 	query := fmt.Sprintf("^%s$", regexp.QuoteMeta(selectQuery))
@@ -88,8 +88,8 @@ func Test_UserReader_Get(t *testing.T) {
 							"username",
 							passwordHash,
 							phoneHash,
-							uint16(32),
 							user.StateActive,
+							uint8(1),
 							uint8(3),
 						),
 					)
@@ -99,14 +99,14 @@ func Test_UserReader_Get(t *testing.T) {
 				locking: false,
 			},
 			expected: &user.Info{
-				ID:           user.ID(11),
-				ExternalID:   "sms|123456789",
-				Username:     "username",
-				PasswordHash: passwordHash,
-				PhoneHash:    phoneHash,
-				PhoneTail:    32,
-				State:        user.StateActive,
-				NumDevices:   3,
+				ID:               user.ID(11),
+				ExternalID:       "sms|123456789",
+				Username:         "username",
+				PasswordHash:     passwordHash,
+				PhoneHash:        phoneHash,
+				State:            user.StateActive,
+				AllowSearchPhone: true,
+				NumDevices:       3,
 			},
 			wantErr: false,
 		},
@@ -115,7 +115,7 @@ func Test_UserReader_Get(t *testing.T) {
 				f.sqlMock.
 					ExpectQuery(fmt.Sprintf("^%s$", regexp.QuoteMeta(
 						strings.Join([]string{
-							"SELECT users.id,users.external_id,users.username,users.password_hash,users.phone_hash,users.phone_tail,users.state,COUNT(devices.id) AS num_devices,users.created_at,users.updated_at",
+							"SELECT users.id,users.external_id,users.username,users.password_hash,users.phone_hash,users.state,users.allow_search_phone,COUNT(devices.id) AS num_devices,users.created_at,users.updated_at",
 							"FROM `users`",
 							"LEFT JOIN devices ON users.id = devices.user_id AND devices.deleted_at IS NULL",
 							"WHERE users.id = ?",
@@ -134,8 +134,8 @@ func Test_UserReader_Get(t *testing.T) {
 							"username",
 							passwordHash,
 							phoneHash,
-							uint16(32),
 							user.StateActive,
+							uint8(1),
 							uint8(3),
 						),
 					)
@@ -145,14 +145,14 @@ func Test_UserReader_Get(t *testing.T) {
 				locking: true,
 			},
 			expected: &user.Info{
-				ID:           user.ID(11),
-				ExternalID:   "sms|123456789",
-				Username:     "username",
-				PasswordHash: passwordHash,
-				PhoneHash:    phoneHash,
-				PhoneTail:    32,
-				State:        user.StateActive,
-				NumDevices:   3,
+				ID:               user.ID(11),
+				ExternalID:       "sms|123456789",
+				Username:         "username",
+				PasswordHash:     passwordHash,
+				PhoneHash:        phoneHash,
+				State:            user.StateActive,
+				AllowSearchPhone: true,
+				NumDevices:       3,
 			},
 			wantErr: false,
 		},

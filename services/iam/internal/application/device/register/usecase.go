@@ -62,21 +62,21 @@ func New(
 	}
 }
 
-// Register registers a device for the user with ID userID. It reads the user
+// Register registers a device for the user in identity. It reads the user
 // before the transaction. Then it runs the writes and the locking check in one
 // transaction.
 //
 // Register returns ErrRequestInvalid if the input or the credentials are not
-// valid. It returns ErrUserLocked, ErrUserReachMaxDevices, ErrUserExists, or
-// ErrDeviceExists if the data does not permit the request. It returns ErrBusy
-// if a new try can succeed. It returns ErrInternal for any other failure.
+// valid. It returns ErrUserLocked, ErrUserReachMaxDevices, ErrUserExists,
+// ErrPhoneExists, or ErrDeviceExists if the data does not permit the request.
+// It returns ErrBusy if a new try can succeed. It returns ErrInternal for any
+// other failure.
 func (u *Usecase) Register(
 	ctx context.Context,
-	userID user.ID,
-	userExternalID string,
+	identity Identity,
 	req *Request,
 ) (*Response, error) {
-	err := u.validateInput(userID, req)
+	err := u.validateInput(identity, req)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +94,7 @@ func (u *Usecase) Register(
 	)
 
 	err = u.db.WithDB(ctx, sql.TxSourcePrimary, func(dbCtx context.Context) error {
-		storedUser, err = u.userReader.Get(dbCtx, userID, false)
+		storedUser, err = u.userReader.Get(dbCtx, identity.UserID, false)
 		return err
 	})
 	if err != nil {
@@ -105,7 +105,7 @@ func (u *Usecase) Register(
 		if passwordHash, err = u.passwordHasher.Hash(ctx, req.Password); err != nil {
 			return nil, u.mapPasswordError(err)
 		}
-	} else if err = u.verifyCredentials(ctx, storedUser, req); err != nil {
+	} else if err = u.verifyCredentials(ctx, storedUser, identity.PhoneHash, req); err != nil {
 		return nil, err
 	}
 
@@ -116,14 +116,14 @@ func (u *Usecase) Register(
 	var mappedErr error
 	err = u.db.Transaction(ctx, sql.TxSourcePrimary, func(dbCtx context.Context) error {
 		if storedUser == nil {
-			mappedErr = u.createUser(dbCtx, userID, userExternalID, passwordHash, req)
+			mappedErr = u.createUser(dbCtx, identity, passwordHash, req)
 		} else {
-			mappedErr = u.lockAndCheck(dbCtx, userID, storedUser)
+			mappedErr = u.lockAndCheck(dbCtx, identity.UserID, storedUser)
 		}
 		if mappedErr != nil {
 			return mappedErr
 		}
-		mappedErr = u.createDevice(dbCtx, userID, deviceID, req)
+		mappedErr = u.createDevice(dbCtx, identity.UserID, deviceID, req)
 		return mappedErr
 	})
 	if mappedErr != nil {
@@ -137,18 +137,17 @@ func (u *Usecase) Register(
 	}, nil
 }
 
-func (u *Usecase) validateInput(userID user.ID, req *Request) error {
+func (u *Usecase) validateInput(identity Identity, req *Request) error {
 	if req == nil {
 		return ErrRequestInvalid
 	}
 	// The client sends the SHA-256 digest of the password, not the password.
 	// Thus, a password of a different length does not come from a valid client.
-	if userID == 0 ||
+	if identity.UserID == 0 ||
 		len(req.Password) != sha256.Size ||
 		!user.IsValidUsername(req.Username) ||
-		!user.IsValidPhoneHash(req.PhoneHash) ||
-		!device.IsValidName(req.DeviceName) ||
-		req.PhoneTail == 0 {
+		!user.IsValidPhoneHash(identity.PhoneHash) ||
+		!device.IsValidName(req.DeviceName) {
 		return ErrRequestInvalid
 	}
 
@@ -168,18 +167,16 @@ func (u *Usecase) validateInput(userID user.ID, req *Request) error {
 
 func (u *Usecase) createUser(
 	dbCtx context.Context,
-	userID user.ID,
-	userExternalID string,
+	identity Identity,
 	passwordHash []byte,
 	req *Request,
 ) error {
 	err := u.userWriter.Create(dbCtx, user.Info{
-		ID:           userID,
-		ExternalID:   userExternalID,
+		ID:           identity.UserID,
+		ExternalID:   identity.ExternalID,
 		Username:     req.Username,
 		PasswordHash: passwordHash,
-		PhoneHash:    req.PhoneHash,
-		PhoneTail:    req.PhoneTail,
+		PhoneHash:    identity.PhoneHash,
 		State:        user.StateActive,
 	})
 	if err == nil {
@@ -190,10 +187,14 @@ func (u *Usecase) createUser(
 	if errors.Is(err, user.ErrAlreadyExists) {
 		return ErrBusy
 	}
-	// Another user has the same username or phone hash. A new try cannot
-	// succeed.
-	if errors.Is(err, user.ErrUniqueConflict) {
+	// Another user has the same username. A new try cannot succeed.
+	if errors.Is(err, user.ErrUsernameConflict) {
 		return ErrUserExists
+	}
+	// Another user has the phone hash of the token. A new try cannot succeed.
+	// The client cannot change the phone hash, because it comes from the token.
+	if errors.Is(err, user.ErrPhoneConflict) {
+		return ErrPhoneExists
 	}
 	return u.mapDatabaseError(dbCtx, "failed to register user", err)
 }
@@ -226,6 +227,7 @@ func (u *Usecase) createDevice(
 func (u *Usecase) verifyCredentials(
 	ctx context.Context,
 	storedUser *user.Info,
+	phoneHash []byte,
 	req *Request,
 ) error {
 	// The password check always runs, even if the username or the phone is
@@ -235,9 +237,8 @@ func (u *Usecase) verifyCredentials(
 		bytesconv.StringToBytes(req.Username),
 		bytesconv.StringToBytes(storedUser.Username),
 	)
-	phoneHashMatch := subtle.ConstantTimeCompare(req.PhoneHash, storedUser.PhoneHash)
-	phoneTailMatch := subtle.ConstantTimeEq(int32(req.PhoneTail), int32(storedUser.PhoneTail))
-	identityOK := usernameMatch&phoneHashMatch&phoneTailMatch == 1
+	phoneHashMatch := subtle.ConstantTimeCompare(phoneHash, storedUser.PhoneHash)
+	identityOK := usernameMatch&phoneHashMatch == 1
 
 	if err != nil {
 		return u.mapPasswordError(err)
@@ -265,8 +266,7 @@ func (u *Usecase) lockAndCheck(
 	// the verification is not valid.
 	if !bytes.Equal(locked.PasswordHash, verified.PasswordHash) ||
 		locked.Username != verified.Username ||
-		!bytes.Equal(locked.PhoneHash, verified.PhoneHash) ||
-		locked.PhoneTail != verified.PhoneTail {
+		!bytes.Equal(locked.PhoneHash, verified.PhoneHash) {
 		return ErrBusy
 	}
 	if locked.State == user.StateLocked {

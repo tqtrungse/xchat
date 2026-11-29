@@ -6,6 +6,7 @@
 package route
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -22,10 +23,10 @@ import (
 	"xchat/services/iam/internal/adapter/http/rejection"
 	"xchat/services/iam/internal/adapter/http/route/mocks"
 	"xchat/services/iam/internal/application/device/register"
-	"xchat/services/iam/internal/domain/user"
 
 	"xchat/pkg/jwt"
 	"xchat/pkg/log"
+	slicepool "xchat/pkg/pool/slice"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -68,6 +69,12 @@ func TestMapRegisterDeviceError(t *testing.T) {
 			err:        register.ErrUserExists,
 			wantStatus: nethttp.StatusConflict,
 			wantCode:   "user_exists",
+		},
+		{
+			name:       "phone exists",
+			err:        register.ErrPhoneExists,
+			wantStatus: nethttp.StatusConflict,
+			wantCode:   "phone_exists",
 		},
 		{
 			name:       "device exists",
@@ -118,12 +125,11 @@ func TestMapRegisterDeviceError(t *testing.T) {
 	}
 }
 
-// validRegisterDeviceBody is a request body with every field set.
+// validRegisterDeviceBody is a request body with every field set. The phone
+// hash is not in the body. It comes from the claims of the token.
 const validRegisterDeviceBody = `{
 	"username": "alice",
 	"password": "cGFzc3dvcmQ=",
-	"phone_hash": "cGhvbmUtaGFzaA==",
-	"phone_tail": 32,
 	"device_name": "iPhone 15 iOS 18",
 	"device_identity_pub": "aWRlbnRpdHk=",
 	"device_peer_pub": "cGVlcg=="
@@ -133,6 +139,7 @@ const validRegisterDeviceBody = `{
 // the claims as authenticate does.
 type registerDeviceFixture struct {
 	engine     *gin.Engine
+	handler    *RegisterDeviceHandler
 	usecase    *mocks.MockDeviceRegisterer
 	rejections interface{ Count(rejection.Reason) uint64 }
 	logger     *log.Logger
@@ -178,6 +185,7 @@ func newRegisterDeviceFixtureWithTimeout(
 
 	return &registerDeviceFixture{
 		engine:     engine,
+		handler:    handler,
 		usecase:    usecase,
 		rejections: rejections,
 		logger:     logger,
@@ -185,18 +193,31 @@ func newRegisterDeviceFixtureWithTimeout(
 	}
 }
 
+// testIdentity is the identity that the handler must give to the use case for
+// testToken("42"): the user ID, the "sub" claim, and the phone hash of the token.
+var testIdentity = register.Identity{
+	UserID:     42,
+	ExternalID: testSubject,
+	PhoneHash:  testPhoneHash,
+}
+
 // expectRegister sets the call that the use case must receive for the valid
-// body of the tests. The external ID must be the "sub" claim of testToken. The
-// call returns resp and err. check can inspect the request. It runs before the
-// handler clears the buffers of the request.
+// body of the tests. The identity must be testIdentity. The call returns resp
+// and err. check can inspect the request. It runs before the handler clears the
+// buffers of the request.
 func (f *registerDeviceFixture) expectRegister(
 	check func(req *register.Request),
 	resp *register.Response,
 	err error,
 ) {
-	f.usecase.EXPECT().
-		Register(gomock.Not(gomock.Nil()), user.ID(42), testSubject, gomock.Any()).
-		DoAndReturn(func(_ context.Context, _ user.ID, _ string, req *register.Request) (*register.Response, error) {
+	f.usecase.
+		EXPECT().
+		Register(
+			gomock.Not(gomock.Nil()),
+			testIdentity,
+			gomock.Any(),
+		).
+		DoAndReturn(func(_ context.Context, _ register.Identity, req *register.Request) (*register.Response, error) {
 			if check != nil {
 				check(req)
 			}
@@ -239,7 +260,6 @@ func TestRegisterDeviceSuccess(t *testing.T) {
 	f.expectRegister(
 		func(req *register.Request) {
 			require.Equal(t, "alice", req.Username)
-			require.Equal(t, uint16(32), req.PhoneTail)
 			require.Equal(t, "iPhone 15 iOS 18", req.DeviceName)
 		},
 		&register.Response{DeviceID: "dev-1"},
@@ -253,6 +273,27 @@ func TestRegisterDeviceSuccess(t *testing.T) {
 	require.Equal(t, httpx.ContentTypeJSON, recorder.Header().Get("Content-Type"))
 	require.Equal(t, fmt.Sprint(recorder.Body.Len()), recorder.Header().Get("Content-Length"))
 
+	f.requireRejections(t, nil)
+}
+
+// TestRegisterDeviceIgnoresPhoneInBody checks that the handler takes the phone
+// hash from the claims only. A client must not choose the phone hash.
+// expectRegister requires the phone hash of testToken.
+func TestRegisterDeviceIgnoresPhoneInBody(t *testing.T) {
+	f := newRegisterDeviceFixture(t, testToken("42"))
+	f.expectRegister(nil, &register.Response{DeviceID: "dev-1"}, nil)
+
+	recorder := f.post(`{
+		"username": "alice",
+		"password": "cGFzc3dvcmQ=",
+		"phone_hash": "AAAAAAAAAAAAAAAAAAAAAA==",
+		"phone_tail": 1,
+		"device_name": "iPhone 15 iOS 18",
+		"device_identity_pub": "aWRlbnRpdHk=",
+		"device_peer_pub": "cGVlcg=="
+	}`)
+
+	require.Equal(t, nethttp.StatusCreated, recorder.Code)
 	f.requireRejections(t, nil)
 }
 
@@ -276,7 +317,7 @@ func TestRegisterDeviceRejectsRequest(t *testing.T) {
 			},
 		},
 		{
-			// The token has a subject. Thus only the empty user ID rejects it.
+			// The token has a subject. Thus, only the empty user ID rejects it.
 			name:       "empty user id",
 			claims:     testTokenWithSubject("", testSubject),
 			body:       validRegisterDeviceBody,
@@ -287,7 +328,7 @@ func TestRegisterDeviceRejectsRequest(t *testing.T) {
 			},
 		},
 		{
-			// The token has a valid user ID. Thus only the empty subject rejects
+			// The token has a valid user ID. Thus, only the empty subject rejects
 			// it. The handler needs the "sub" claim as the external ID of the user.
 			name:       "empty subject",
 			claims:     testTokenWithSubject("42", ""),
@@ -312,6 +353,41 @@ func TestRegisterDeviceRejectsRequest(t *testing.T) {
 			name:       "user id is zero",
 			claims:     testToken("0"),
 			body:       validRegisterDeviceBody,
+			wantStatus: nethttp.StatusUnauthorized,
+			wantJSON:   `{"error":"invalid_token","error_description":"failed to verify token"}`,
+			wantRejections: map[rejection.Reason]uint64{
+				rejection.AuthToken: 1,
+			},
+		},
+		{
+			// The token has a valid user ID and subject. Thus only the missing
+			// phone hash rejects it. This is an error of the token, so the
+			// response is 401 and the rejection is a token rejection.
+			name:       "no phone hash",
+			claims:     testTokenWithPhoneHash("42", nil),
+			body:       validRegisterDeviceBody,
+			wantStatus: nethttp.StatusUnauthorized,
+			wantJSON:   `{"error":"invalid_token","error_description":"failed to verify token"}`,
+			wantRejections: map[rejection.Reason]uint64{
+				rejection.AuthToken: 1,
+			},
+		},
+		{
+			name:       "empty phone hash",
+			claims:     testTokenWithPhoneHash("42", []byte{}),
+			body:       validRegisterDeviceBody,
+			wantStatus: nethttp.StatusUnauthorized,
+			wantJSON:   `{"error":"invalid_token","error_description":"failed to verify token"}`,
+			wantRejections: map[rejection.Reason]uint64{
+				rejection.AuthToken: 1,
+			},
+		},
+		{
+			// The handler checks the token before it reads the body. A body that
+			// is not valid does not change the result.
+			name:       "no phone hash and malformed json",
+			claims:     testTokenWithPhoneHash("42", nil),
+			body:       `{"username":`,
 			wantStatus: nethttp.StatusUnauthorized,
 			wantJSON:   `{"error":"invalid_token","error_description":"failed to verify token"}`,
 			wantRejections: map[rejection.Reason]uint64{
@@ -431,6 +507,34 @@ func failWrites(err error) gin.HandlerFunc {
 	}
 }
 
+// TestRegisterDeviceClearsBuffersAfterDecodeFailure checks that the handler
+// clears the buffers of the request when the decoding fails part of the way.
+// The body has a valid password, and then a device name that is not a string.
+// The decoder fills the password buffer before it reports the error. The use
+// case has no expectation, so a call to it fails the test.
+func TestRegisterDeviceClearsBuffersAfterDecodeFailure(t *testing.T) {
+	f := newRegisterDeviceFixture(t, testToken("42"))
+
+	var cleared [][]byte
+	f.handler.clearBuffer = func(buf []byte) {
+		cleared = append(cleared, bytes.Clone(buf))
+		slicepool.PutZeroed(buf)
+	}
+
+	recorder := f.post(`{"password": "cGFzc3dvcmQ=", "device_name": 5}`)
+
+	require.Equal(t, nethttp.StatusBadRequest, recorder.Code)
+	require.JSONEq(
+		t,
+		`{"error":"invalid_request_body","error_description":"invalid request body"}`,
+		recorder.Body.String(),
+	)
+	require.Contains(t, cleared, []byte("password"), "the handler must clear the password that the decoder filled")
+	f.requireRejections(t, map[rejection.Reason]uint64{
+		rejection.RequestBody: 1,
+	})
+}
+
 // TestRegisterDeviceNilResponse checks that the handler gives 500 and does not
 // panic when the use case returns no response and no error.
 func TestRegisterDeviceNilResponse(t *testing.T) {
@@ -522,9 +626,14 @@ func TestRegisterDeviceUsecaseDeadline(t *testing.T) {
 			f := newRegisterDeviceFixtureWithTimeout(t, test.timeout, testToken("42"))
 
 			var usecaseCtx context.Context
-			f.usecase.EXPECT().
-				Register(gomock.Any(), user.ID(42), testSubject, gomock.Any()).
-				DoAndReturn(func(ctx context.Context, _ user.ID, _ string, _ *register.Request) (*register.Response, error) {
+			f.usecase.
+				EXPECT().
+				Register(
+					gomock.Any(),
+					testIdentity,
+					gomock.Any(),
+				).
+				DoAndReturn(func(ctx context.Context, _ register.Identity, _ *register.Request) (*register.Response, error) {
 					usecaseCtx = ctx
 					deadline, hasDeadline := ctx.Deadline()
 					require.Equal(t, test.wantDeadline, hasDeadline)

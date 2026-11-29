@@ -109,19 +109,6 @@ func easyjsonA8a797f8DecodeXchatServicesIamInternalApplicationDeviceRegister1(in
 			} else {
 				out.Password = in.Bytes()
 			}
-		case "phone_hash":
-			if in.IsNull() {
-				in.Skip()
-				out.PhoneHash = nil
-			} else {
-				out.PhoneHash = in.Bytes()
-			}
-		case "phone_tail":
-			if in.IsNull() {
-				in.Skip()
-			} else {
-				out.PhoneTail = uint16(in.Uint16())
-			}
 		case "device_name":
 			if in.IsNull() {
 				in.Skip()
@@ -165,16 +152,6 @@ func easyjsonA8a797f8EncodeXchatServicesIamInternalApplicationDeviceRegister1(ou
 		const prefix string = ",\"password\":"
 		out.RawString(prefix)
 		out.Base64Bytes(in.Password)
-	}
-	{
-		const prefix string = ",\"phone_hash\":"
-		out.RawString(prefix)
-		out.Base64Bytes(in.PhoneHash)
-	}
-	{
-		const prefix string = ",\"phone_tail\":"
-		out.RawString(prefix)
-		out.Uint16(uint16(in.PhoneTail))
 	}
 	{
 		const prefix string = ",\"device_name\":"

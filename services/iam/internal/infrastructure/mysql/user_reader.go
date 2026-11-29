@@ -31,16 +31,16 @@ func (ur *UserReader) Get(dbCtx context.Context, userID user.ID, locking bool) (
 	}
 
 	type Record struct {
-		ID           user.ID
-		ExternalID   string
-		Username     string
-		PasswordHash []byte
-		PhoneHash    []byte
-		PhoneTail    uint16
-		State        user.State
-		NumDevices   uint8
-		CreatedAt    time.Time
-		UpdatedAt    time.Time
+		ID               user.ID
+		ExternalID       string
+		Username         string
+		PasswordHash     []byte
+		PhoneHash        []byte
+		State            user.State
+		AllowSearchPhone bool
+		NumDevices       uint8
+		CreatedAt        time.Time
+		UpdatedAt        time.Time
 	}
 
 	if locking {
@@ -58,8 +58,8 @@ func (ur *UserReader) Get(dbCtx context.Context, userID user.ID, locking bool) (
 			"users.username",
 			"users.password_hash",
 			"users.phone_hash",
-			"users.phone_tail",
 			"users.state",
+			"users.allow_search_phone",
 			"COUNT(devices.id) AS num_devices",
 			"users.created_at",
 			"users.updated_at",
@@ -77,15 +77,15 @@ func (ur *UserReader) Get(dbCtx context.Context, userID user.ID, locking bool) (
 	}
 
 	return &user.Info{
-		ID:           record.ID,
-		ExternalID:   record.ExternalID,
-		Username:     record.Username,
-		PasswordHash: record.PasswordHash,
-		PhoneHash:    record.PhoneHash,
-		PhoneTail:    record.PhoneTail,
-		State:        record.State,
-		NumDevices:   record.NumDevices,
-		CreatedAt:    record.CreatedAt,
-		UpdatedAt:    record.UpdatedAt,
+		ID:               record.ID,
+		ExternalID:       record.ExternalID,
+		Username:         record.Username,
+		PasswordHash:     record.PasswordHash,
+		PhoneHash:        record.PhoneHash,
+		State:            record.State,
+		AllowSearchPhone: record.AllowSearchPhone,
+		NumDevices:       record.NumDevices,
+		CreatedAt:        record.CreatedAt,
+		UpdatedAt:        record.UpdatedAt,
 	}, nil
 }

@@ -14,14 +14,6 @@ type Request struct {
 	// client makes the digest, so the server does not receive the password.
 	Password []byte `json:"password"`
 
-	// PhoneHash is the HMAC-SHA256 of the phone number, truncated to 128 bits.
-	// The client makes the hash.
-	PhoneHash []byte `json:"phone_hash"`
-
-	// PhoneTail is the value of the last 3 digits of the phone number. For
-	// example, "032" gives 32, and "123" gives 123.
-	PhoneTail uint16 `json:"phone_tail"`
-
 	// DeviceName is the model and the OS name that the client reads from the
 	// device.
 	DeviceName string `json:"device_name"`

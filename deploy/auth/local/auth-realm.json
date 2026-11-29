@@ -40,6 +40,20 @@
             "access.token.claim": "true",
             "userinfo.token.claim": "false"
           }
+        },
+        {
+          "name": "phone_hash",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "phone_hash",
+            "claim.name": "ext.phone_hash",
+            "jsonType.label": "String",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
         }
       ]
     }
@@ -56,6 +70,9 @@
       "attributes": {
         "user_id": [
           "123456789012345678"
+        ],
+        "phone_hash": [
+          "AQIDBAUGBwgJCgsMDQ4PEA=="
         ]
       },
       "credentials": [

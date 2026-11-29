@@ -41,6 +41,29 @@ func requireAuthenticatedUser(
 	return userID, userExternalID, true
 }
 
+// requirePhoneHash gives the phone hash in the claims that the authentication
+// middleware attached to the request. The identity provider adds the hash to
+// the token after the user proves the phone number.
+//
+// If the claims have no phone hash, the token or the setup of the identity
+// provider is not valid. The client cannot fix that with another request body.
+// Therefore, requirePhoneHash records the rejection as a token rejection, writes
+// the 401 response, and returns false. The caller must stop.
+//
+// requirePhoneHash does not check the length of the hash. The use case does.
+func requirePhoneHash(
+	c *gin.Context,
+	rejections *reject.Stats[rejection.Reason],
+) ([]byte, bool) {
+	phoneHash := httpx.AuthenticatedPhoneHash(c)
+	if len(phoneHash) == 0 {
+		rejections.Record(rejection.AuthToken, httpx.ErrAuthVerify)
+		httpx.RespondInvalidToken(c)
+		return nil, false
+	}
+	return phoneHash, true
+}
+
 // withTimeout gives a copy of ctx with a deadline after timeout. If timeout is
 // zero or negative, withTimeout gives ctx without a new deadline. The caller
 // must call the cancel function after the use case returns.

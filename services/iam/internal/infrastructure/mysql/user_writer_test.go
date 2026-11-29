@@ -37,6 +37,8 @@ func Test_UserWriter_Create(t *testing.T) {
 		args      user.Info
 		wantErr   bool
 		wantErrIs error
+		// wantNotErrIs are the errors that the result must not match.
+		wantNotErrIs []error
 	}
 
 	passwordHash := make([]byte, 255)
@@ -45,7 +47,7 @@ func Test_UserWriter_Create(t *testing.T) {
 	phoneHash := make([]byte, 16)
 	_, _ = rand.Read(phoneHash)
 
-	insertQuery := "INSERT INTO `users` (`id`,`external_id`,`username`,`password_hash`,`phone_hash`,`phone_tail`,`state`) VALUES (?,?,?,?,?,?,?)"
+	insertQuery := "INSERT INTO `users` (`id`,`external_id`,`username`,`password_hash`,`phone_hash`,`state`,`allow_search_phone`) VALUES (?,?,?,?,?,?,?)"
 	query := fmt.Sprintf("^%s$", regexp.QuoteMeta(insertQuery))
 
 	testCases := map[string]testcase{
@@ -59,19 +61,19 @@ func Test_UserWriter_Create(t *testing.T) {
 						"username",
 						passwordHash,
 						phoneHash,
-						uint16(123),
 						user.StateActive,
+						true,
 					).
 					WillReturnResult(sqlmock.NewResult(123, 1))
 			},
 			args: user.Info{
-				ID:           user.ID(11),
-				Username:     "username",
-				ExternalID:   "sms|123456789",
-				PasswordHash: passwordHash,
-				PhoneHash:    phoneHash,
-				PhoneTail:    123,
-				State:        user.StateActive,
+				ID:               user.ID(11),
+				Username:         "username",
+				ExternalID:       "sms|123456789",
+				PasswordHash:     passwordHash,
+				PhoneHash:        phoneHash,
+				State:            user.StateActive,
+				AllowSearchPhone: true,
 			},
 			wantErr: false,
 		},
@@ -85,8 +87,8 @@ func Test_UserWriter_Create(t *testing.T) {
 						"username",
 						passwordHash,
 						phoneHash,
-						uint16(32),
 						user.StateActive,
+						false,
 					).
 					WillReturnError(errors.New("expected error"))
 			},
@@ -96,7 +98,6 @@ func Test_UserWriter_Create(t *testing.T) {
 				Username:     "username",
 				PasswordHash: passwordHash,
 				PhoneHash:    phoneHash,
-				PhoneTail:    32,
 				State:        user.StateActive,
 			},
 			wantErr: true,
@@ -111,8 +112,8 @@ func Test_UserWriter_Create(t *testing.T) {
 						"username",
 						passwordHash,
 						phoneHash,
-						uint16(32),
 						user.StateActive,
+						false,
 					).
 					WillReturnError(&sql.DuplicateKeyError{Key: "PRIMARY"})
 			},
@@ -122,7 +123,6 @@ func Test_UserWriter_Create(t *testing.T) {
 				Username:     "username",
 				PasswordHash: passwordHash,
 				PhoneHash:    phoneHash,
-				PhoneTail:    32,
 				State:        user.StateActive,
 			},
 			wantErr:   true,
@@ -138,8 +138,8 @@ func Test_UserWriter_Create(t *testing.T) {
 						"username",
 						passwordHash,
 						phoneHash,
-						uint16(32),
 						user.StateActive,
+						false,
 					).
 					WillReturnError(&sql.DuplicateKeyError{Key: "unique_index_users_on_username"})
 			},
@@ -149,11 +149,66 @@ func Test_UserWriter_Create(t *testing.T) {
 				Username:     "username",
 				PasswordHash: passwordHash,
 				PhoneHash:    phoneHash,
-				PhoneTail:    32,
 				State:        user.StateActive,
 			},
 			wantErr:   true,
-			wantErrIs: user.ErrUniqueConflict,
+			wantErrIs: user.ErrUsernameConflict,
+		},
+		"Duplicate phone hash": {
+			prepare: func(f *fields) {
+				f.sqlMock.
+					ExpectExec(query).
+					WithArgs(
+						user.ID(11),
+						"sms|123456789",
+						"username",
+						passwordHash,
+						phoneHash,
+						user.StateActive,
+						false,
+					).
+					WillReturnError(&sql.DuplicateKeyError{Key: "unique_index_users_on_phone_hash"})
+			},
+			args: user.Info{
+				ID:           user.ID(11),
+				ExternalID:   "sms|123456789",
+				Username:     "username",
+				PasswordHash: passwordHash,
+				PhoneHash:    phoneHash,
+				State:        user.StateActive,
+			},
+			wantErr:   true,
+			wantErrIs: user.ErrPhoneConflict,
+		},
+		"Duplicate unknown unique index": {
+			prepare: func(f *fields) {
+				f.sqlMock.
+					ExpectExec(query).
+					WithArgs(
+						user.ID(11),
+						"sms|123456789",
+						"username",
+						passwordHash,
+						phoneHash,
+						user.StateActive,
+						false,
+					).
+					WillReturnError(&sql.DuplicateKeyError{Key: "unique_index_users_on_other"})
+			},
+			args: user.Info{
+				ID:           user.ID(11),
+				ExternalID:   "sms|123456789",
+				Username:     "username",
+				PasswordHash: passwordHash,
+				PhoneHash:    phoneHash,
+				State:        user.StateActive,
+			},
+			wantErr: true,
+			wantNotErrIs: []error{
+				user.ErrAlreadyExists,
+				user.ErrUsernameConflict,
+				user.ErrPhoneConflict,
+			},
 		},
 	}
 
@@ -187,10 +242,15 @@ func Test_UserWriter_Create(t *testing.T) {
 				return err
 			})
 			if (err != nil) != tc.wantErr {
-				t.Errorf("[datastore] userWrtier.Create error = %v, wantErr %v", err, tc.wantErr)
+				t.Errorf("[datastore] userWriter.Create error = %v, wantErr %v", err, tc.wantErr)
 			}
 			if tc.wantErrIs != nil && !errors.Is(err, tc.wantErrIs) {
-				t.Errorf("[datastore] userWrtier.Create error = %v, want error %v", err, tc.wantErrIs)
+				t.Errorf("[datastore] userWriter.Create error = %v, want error %v", err, tc.wantErrIs)
+			}
+			for _, notErr := range tc.wantNotErrIs {
+				if errors.Is(err, notErr) {
+					t.Errorf("[datastore] userWriter.Create error = %v, must not match %v", err, notErr)
+				}
 			}
 		})
 	}

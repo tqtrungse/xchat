@@ -210,13 +210,13 @@ func Test_DeviceWriter_Create(t *testing.T) {
 				return err
 			})
 			if (err != nil) != tc.wantErr {
-				t.Errorf("[datastore] deviceWrtier.Create error = %v, wantErr %v", err, tc.wantErr)
+				t.Errorf("[datastore] deviceWriter.Create error = %v, wantErr %v", err, tc.wantErr)
 			}
 			if tc.wantErrIs != nil && !errors.Is(err, tc.wantErrIs) {
-				t.Errorf("[datastore] deviceWrtier.Create error = %v, want error %v", err, tc.wantErrIs)
+				t.Errorf("[datastore] deviceWriter.Create error = %v, want error %v", err, tc.wantErrIs)
 			}
 			if tc.wantErrNotIs != nil && errors.Is(err, tc.wantErrNotIs) {
-				t.Errorf("[datastore] deviceWrtier.Create error = %v, must not be %v", err, tc.wantErrNotIs)
+				t.Errorf("[datastore] deviceWriter.Create error = %v, must not be %v", err, tc.wantErrNotIs)
 			}
 		})
 	}

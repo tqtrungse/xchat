@@ -38,18 +38,32 @@ func newTestDepsWithLog(t *testing.T) (*log.Logger, *reject.Stats[rejection.Reas
 // to the use case as the external ID of the user.
 const testSubject = "auth0|external-42"
 
-// testToken gives a verified token with testSubject in the "sub" claim and
-// userID in the ext claim.
+// testPhoneHash is the phone hash in the ext claim of testToken. The register
+// handler gives it to the use case. It has the length of a real phone hash,
+// but the handler does not check the length.
+var testPhoneHash = []byte("phone-hash-16-by")
+
+// testToken gives a verified token with testSubject in the "sub" claim, and
+// userID and testPhoneHash in the ext claim.
 func testToken(userID string) *jwt.ExtClaims[httpx.Claims] {
 	return testTokenWithSubject(userID, testSubject)
 }
 
-// testTokenWithSubject gives a verified token with subject in the "sub" claim
-// and userID in the ext claim.
+// testTokenWithPhoneHash gives a token like testToken, but with phoneHash in the
+// ext claim. A nil or empty phoneHash gives a token without a phone hash.
+func testTokenWithPhoneHash(userID string, phoneHash []byte) *jwt.ExtClaims[httpx.Claims] {
+	claims := testToken(userID)
+	claims.Extension.PhoneHash = phoneHash
+	return claims
+}
+
+// testTokenWithSubject gives a verified token with subject in the "sub" claim,
+// and userID and testPhoneHash in the ext claim.
 func testTokenWithSubject(userID string, subject string) *jwt.ExtClaims[httpx.Claims] {
 	claims := &jwt.ExtClaims[httpx.Claims]{
 		Extension: httpx.Claims{
-			UserID: userID,
+			UserID:    userID,
+			PhoneHash: testPhoneHash,
 		},
 	}
 	claims.Subject = subject

@@ -39,8 +39,7 @@ const (
 type DeviceRegisterer interface {
 	Register(
 		ctx context.Context,
-		userID user.ID,
-		userExternalID string,
+		identity register.Identity,
 		req *register.Request,
 	) (*register.Response, error)
 }
@@ -53,6 +52,12 @@ type RegisterDeviceHandler struct {
 	timeout    time.Duration
 	logger     *log.Logger
 	rejections *reject.Stats[rejection.Reason]
+
+	// clearBuffer clears a buffer of the request and gives it back to the pool.
+	// The buffers hold the password digest and the keys. The default is
+	// slicepool.PutZeroed. A test replaces it to see each buffer that the
+	// handler clears.
+	clearBuffer func(buf []byte)
 }
 
 // NewRegisterDeviceHandler makes a RegisterDeviceHandler. The caller must give all
@@ -65,10 +70,11 @@ func NewRegisterDeviceHandler(
 	rejections *reject.Stats[rejection.Reason],
 ) *RegisterDeviceHandler {
 	return &RegisterDeviceHandler{
-		usecase:    usecase,
-		timeout:    timeout,
-		logger:     logger,
-		rejections: rejections,
+		usecase:     usecase,
+		timeout:     timeout,
+		logger:      logger,
+		rejections:  rejections,
+		clearBuffer: slicepool.PutZeroed,
 	}
 }
 
@@ -84,16 +90,21 @@ func (h *RegisterDeviceHandler) handle(c *gin.Context) {
 		return
 	}
 
+	phoneHash, hasPhoneHash := requirePhoneHash(c, h.rejections)
+	if !hasPhoneHash {
+		return
+	}
+
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRegisterDeviceBodyBytes)
 
+	// The clear runs before the decoding can fail. The decoder can fill a buffer
+	// before it reports an error, so a failed decoding also clears the buffers.
 	var req register.Request
 	defer func() {
-		slicepool.PutZeroed(req.Password)
-		slicepool.PutZeroed(req.PhoneHash)
-		slicepool.PutZeroed(req.DevicePeerPub)
-		slicepool.PutZeroed(req.DeviceIdentityPub)
+		h.clearBuffer(req.Password)
+		h.clearBuffer(req.DevicePeerPub)
+		h.clearBuffer(req.DeviceIdentityPub)
 	}()
-
 	if !decodeRequestBody(c, h.rejections, &req) {
 		return
 	}
@@ -101,7 +112,12 @@ func (h *RegisterDeviceHandler) handle(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context(), h.timeout)
 	defer cancel()
 
-	resp, err := h.usecase.Register(ctx, user.ID(userID), userExternalID, &req)
+	identity := register.Identity{
+		UserID:     user.ID(userID),
+		ExternalID: userExternalID,
+		PhoneHash:  phoneHash,
+	}
+	resp, err := h.usecase.Register(ctx, identity, &req)
 	if err != nil {
 		respondUsecaseFailure(
 			c,
@@ -154,6 +170,11 @@ func (h *RegisterDeviceHandler) handle(c *gin.Context) {
 //
 // A wrong credential and an invalid field give the same response. A client
 // cannot learn from the response whether the user exists.
+//
+// The phone_exists response does not tell a client about the phone number of
+// another person. The phone hash comes from the token, so the token proves that
+// the client has the phone number. The client cannot fix this error with another
+// request body. The user must recover the account.
 func mapRegisterDeviceError(err error) usecaseFailure {
 	switch {
 	case errors.Is(err, register.ErrRequestInvalid):
@@ -183,6 +204,13 @@ func mapRegisterDeviceError(err error) usecaseFailure {
 			status:      http.StatusConflict,
 			code:        "user_exists",
 			description: register.ErrUserExists.Error(),
+		}
+
+	case errors.Is(err, register.ErrPhoneExists):
+		return usecaseFailure{
+			status:      http.StatusConflict,
+			code:        "phone_exists",
+			description: register.ErrPhoneExists.Error(),
 		}
 
 	case errors.Is(err, register.ErrDeviceExists):

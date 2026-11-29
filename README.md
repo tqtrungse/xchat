@@ -63,35 +63,81 @@ of a user. The verification occurs on the device:
 5. The client sends the access token to IAM.
 6. IAM verifies the token with the JWKS of the Auth0 tenant.
 
-IAM stores only a truncated HMAC of the phone number and the last three
-digits. The full phone number stays in Auth0.
+IAM stores only a truncated HMAC of the phone number. The Auth0 Action makes
+the HMAC after Auth0 verifies the code, and puts it in the access token. The
+client does not send the phone number or its hash to IAM. The full phone number
+stays in Auth0.
 
 ### `ext` claim
 
 The private claims of IAM are in one object, the `ext` claim of the access
 token. An Auth0 Action adds this object. The Keycloak realm for local
-development adds it with the claim name `ext.user_id`.
+development adds it with the claim names `ext.user_id` and `ext.phone_hash`.
 
 ```json
 {
   "ext": {
-    "user_id": "123456789012345678"
+    "user_id": "123456789012345678",
+    "phone_hash": "AQIDBAUGBwgJCgsMDQ4PEA=="
   }
 }
 ```
 
-| Claim         | Value                    |
-| ------------- | ------------------------ |
-| `ext.user_id` | Snowflake ID of the user |
+| Claim            | Value                                                                  |
+| ---------------- | ---------------------------------------------------------------------- |
+| `ext.user_id`    | Snowflake ID of the user                                               |
+| `ext.phone_hash` | HMAC-SHA256 of the phone number, truncated to 128 bits, in base64     |
 
 The Snowflake ID is the primary key of the user in IAM. It is a 64-bit
 integer. Use a string for the claim value. A JSON number can lose precision
 above 2^53 in a JavaScript client.
 
-The Action sets the object with one call, for example
-`api.accessToken.setCustomClaim('ext', { user_id: userID })`. Do not confuse
-`ext` with `app_metadata` or `user_metadata` of the Auth0 user. Those stay in
-Auth0. The Action copies only the values that IAM needs into `ext`.
+The Action sets the object with one call:
+
+```js
+const crypto = require('crypto');
+
+exports.onExecutePostLogin = async (event, api) => {
+  // Only the SMS connection gives a verified phone number.
+  if (!event.user.phone_number) {
+    api.access.deny('A verified phone number is required.');
+    return;
+  }
+
+  // The Snowflake ID of the user, as a string. The Action that creates the user
+  // stores it in the app_metadata of the Auth0 user.
+  const userID = event.user.app_metadata.user_id;
+
+  // Auth0 keeps the phone number in the E.164 format, for example +84901234567.
+  const phoneHash = crypto
+    .createHmac('sha256', event.secrets.PHONE_HASH_KEY)
+    .update(event.user.phone_number)
+    .digest()
+    .subarray(0, 16)
+    .toString('base64');
+
+  api.accessToken.setCustomClaim('ext', {
+    user_id: userID,
+    phone_hash: phoneHash,
+  });
+};
+```
+
+Keep the key of the HMAC in the secrets of the Action, `PHONE_HASH_KEY`. Do not
+put it in the code or in the environment of IAM. A phone number has few
+possible values. A person who has the key can compute the hash of each number.
+If the key changes, each stored hash stops matching, so use one key for all
+time. IAM must give the hash exactly as the token has it: it does not hash the
+value again. A future search by phone number must compute the hash with the
+same formula and the same key.
+
+Do not confuse `ext` with `app_metadata` or `user_metadata` of the Auth0 user.
+Those stay in Auth0. The Action copies only the values that IAM needs into
+`ext`.
+
+The Keycloak realm for local development cannot compute an HMAC. The test user
+has the fixed value `AQIDBAUGBwgJCgsMDQ4PEA==` (the bytes 0x01 to 0x10) in the
+attribute `phone_hash`. This value is not the hash of a real number.
 
 ### Configuration
 

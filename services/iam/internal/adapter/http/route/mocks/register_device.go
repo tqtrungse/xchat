@@ -13,7 +13,6 @@ import (
 	context "context"
 	reflect "reflect"
 	register "xchat/services/iam/internal/application/device/register"
-	user "xchat/services/iam/internal/domain/user"
 
 	gomock "go.uber.org/mock/gomock"
 )
@@ -43,16 +42,16 @@ func (m *MockDeviceRegisterer) EXPECT() *MockDeviceRegistererMockRecorder {
 }
 
 // Register mocks base method.
-func (m *MockDeviceRegisterer) Register(ctx context.Context, userID user.ID, userExternalID string, req *register.Request) (*register.Response, error) {
+func (m *MockDeviceRegisterer) Register(ctx context.Context, identity register.Identity, req *register.Request) (*register.Response, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Register", ctx, userID, userExternalID, req)
+	ret := m.ctrl.Call(m, "Register", ctx, identity, req)
 	ret0, _ := ret[0].(*register.Response)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // Register indicates an expected call of Register.
-func (mr *MockDeviceRegistererMockRecorder) Register(ctx, userID, userExternalID, req any) *gomock.Call {
+func (mr *MockDeviceRegistererMockRecorder) Register(ctx, identity, req any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Register", reflect.TypeOf((*MockDeviceRegisterer)(nil).Register), ctx, userID, userExternalID, req)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Register", reflect.TypeOf((*MockDeviceRegisterer)(nil).Register), ctx, identity, req)
 }

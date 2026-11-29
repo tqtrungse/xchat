@@ -66,7 +66,7 @@ Database access pattern (`pkg/database/sql`):
 - Do not nest `Transaction` or `WithDB` inside a callback. They always start from the root DB.
 - A reader returns `nil, nil` when no row exists.
 
-Authentication: the bearer token is an OIDC access token (Auth0 in production, Keycloak locally). It is verified against the JWKS from `HTTP_SERVER_OIDC_*`. IAM's private claims are in one `ext` object. `ext.user_id` is the Snowflake user ID as a string. IAM stores only a truncated HMAC of the phone number and its last three digits. See `README.md` for the details.
+Authentication: the bearer token is an OIDC access token (Auth0 in production, Keycloak locally). It is verified against the JWKS from `HTTP_SERVER_OIDC_*`. IAM's private claims are in one `ext` object. `ext.user_id` is the Snowflake user ID as a string. `ext.phone_hash` is the HMAC-SHA256 of the phone number, truncated to 128 bits, in base64. The identity provider makes it after the user proves the phone number, and the register handler rejects a token without it with 401. The client does not send the phone number or its hash. IAM stores only this hash, in `users.phone_hash`. The hash is unique (`unique_index_users_on_phone_hash`): when a new user has the hash of another user, register returns `ErrPhoneExists`, and the handler answers 409 `phone_exists`. The column `users.allow_search_phone` (default 0) is for a later search by phone, and no API sets it yet. See `README.md` for the details.
 
 Pooled buffers: some APIs transfer ownership of a `[]byte` from `pkg/pool/slice` (for example `TicketSigner.Sign`). The caller must clear the buffer and return it to the pool. Handlers return the byte fields of a request (password, keys) with `slicepool.PutZeroed` after use, because they can hold secrets.
 
