@@ -77,7 +77,7 @@ tasks:
     dir: '{{.TASKFILE_DIR}}'
     cmds:
       - |
-        ../../scripts/local/infra.sh run --rm dbmigrator sh -c 'ridgepole -E local -c "/services/iam/db/config/ridgepole.yaml" -f "/services/iam/db/schemas/Schemafile" --apply --verbose;'
+        ../../scripts/local/infra.sh run --rm dbmigrator sh -c 'ridgepole -E local -c "/services/iam/database/config/ridgepole.yaml" -f "/services/iam/database/schemas/Schemafile" --apply --verbose;'
 
   run:
     desc: Run IAM locally with services/iam/cmd/.local.env
