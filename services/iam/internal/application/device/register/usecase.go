@@ -81,12 +81,10 @@ func (u *Usecase) Register(
 		return nil, err
 	}
 
-	id, err := u.intGenerator.Next()
-	if err != nil || id == 0 {
-		u.logger.Error("failed to generate ID", zap.Error(err))
-		return nil, ErrInternal
+	deviceID, err := u.generateDeviceID()
+	if err != nil {
+		return nil, err
 	}
-	deviceID := device.ID(id)
 
 	var (
 		storedUser   *user.Info
@@ -132,9 +130,7 @@ func (u *Usecase) Register(
 	if err != nil {
 		return nil, u.mapDatabaseError(ctx, "failed to run the register transaction", err)
 	}
-	return &Response{
-		DeviceID: deviceID.String(),
-	}, nil
+	return &Response{DeviceID: deviceID.String()}, nil
 }
 
 func (u *Usecase) validateInput(identity Identity, req *Request) error {
@@ -163,6 +159,15 @@ func (u *Usecase) validateInput(identity Identity, req *Request) error {
 		return fmt.Errorf("%w: %w", ErrRequestInvalid, err)
 	}
 	return nil
+}
+
+func (u *Usecase) generateDeviceID() (device.ID, error) {
+	id, err := u.intGenerator.Next()
+	if err != nil || id == 0 {
+		u.logger.Error("failed to generate ID", zap.Error(err))
+		return 0, ErrInternal
+	}
+	return device.ID(id), nil
 }
 
 func (u *Usecase) createUser(
