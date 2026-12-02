@@ -12,8 +12,8 @@ create_table   :devices,
 
     t.datetime :created_at, precision: 3,  null: false, default: -> { 'CURRENT_TIMESTAMP(3)' }
     t.datetime :updated_at, precision: 3,  null: false, default: -> { 'CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)' }
+    t.datetime :seen_at,    precision: 3,  null: false, default: -> { 'CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)' }
     t.datetime :deleted_at, precision: 3
-    t.datetime "seen_at",   precision: 3,  null: true
 
     t.index ['user_id'],      name: 'index_devices_on_user'
     t.index ['deleted_at'],   name: 'index_devices_on_deleted_at'

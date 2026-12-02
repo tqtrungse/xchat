@@ -16,13 +16,13 @@ import (
 
 type Device struct {
 	ID          device.ID `gorm:"primaryKey;autoIncrement:false"`
-	UserID      user.ID
+	UserID      user.ID   `gorm:"<-:create"`
 	Name        string
 	State       device.State
-	PeerPub     []byte
-	IdentityPub []byte
+	PeerPub     []byte         `gorm:"<-:create"`
+	IdentityPub []byte         `gorm:"<-:create"`
 	CreatedAt   time.Time      `gorm:"->"`
 	UpdatedAt   time.Time      `gorm:"<-:update"`
-	DeletedAt   gorm.DeletedAt `gorm:"->"`
 	SeenAt      time.Time      `gorm:"<-:update"`
+	DeletedAt   gorm.DeletedAt `gorm:"->"`
 }
