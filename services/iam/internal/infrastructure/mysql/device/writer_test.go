@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package mysql
+package device
 
 import (
 	"context"
@@ -202,7 +202,7 @@ func Test_DeviceWriter_Create(t *testing.T) {
 
 			var (
 				err    error
-				writer = NewDeviceWriter()
+				writer = NewWriter()
 			)
 
 			err = db.Transaction(f.ctx, sql.TxSourcePrimary, func(dbCtx context.Context) error {

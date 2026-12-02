@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package mysql
+package user
 
 import (
 	"context"
@@ -353,7 +353,7 @@ func Test_UserReader_Get(t *testing.T) {
 			var (
 				err    error
 				ret    *user.Info
-				reader = NewUserReader()
+				reader = NewReader()
 			)
 
 			err = db.WithDB(f.ctx, sql.TxSourceReplicas, func(dbCtx context.Context) error {

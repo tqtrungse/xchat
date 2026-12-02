@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package mysql
+package device
 
 import (
 	"context"
@@ -142,7 +142,7 @@ func Test_DeviceReader_GetMeta(t *testing.T) {
 			var (
 				err    error
 				ret    *issueticket.DeviceMeta
-				reader = NewDeviceReader()
+				reader = NewReader()
 			)
 
 			err = db.WithDB(f.ctx, sql.TxSourceReplicas, func(dbCtx context.Context) error {
@@ -167,7 +167,7 @@ func Test_DeviceReader_GetMeta(t *testing.T) {
 func Test_DeviceReader_GetMeta_NoDB(t *testing.T) {
 	t.Parallel()
 
-	reader := NewDeviceReader()
+	reader := NewReader()
 	ret, err := reader.GetMeta(t.Context(), device.ID(21))
 	if !errors.Is(err, sql.ErrExtractDB) {
 		t.Errorf("[datastore] deviceReader.GetMeta error = %v, want %v", err, sql.ErrExtractDB)

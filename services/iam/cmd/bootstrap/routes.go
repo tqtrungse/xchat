@@ -16,7 +16,8 @@ import (
 	"xchat/services/iam/internal/application/device/issueticket"
 	"xchat/services/iam/internal/application/device/register"
 	"xchat/services/iam/internal/infrastructure/crypto"
-	"xchat/services/iam/internal/infrastructure/mysql"
+	"xchat/services/iam/internal/infrastructure/mysql/device"
+	"xchat/services/iam/internal/infrastructure/mysql/user"
 
 	"xchat/pkg/config"
 	"xchat/pkg/database/sql"
@@ -86,10 +87,10 @@ func buildRoutes(
 	var (
 		keyDeriver     = crypto.NewX25519()
 		passwordHasher = crypto.NewBcrypt(0) // The default is 3/4 of GOMAXPROCS.
-		userReader     = mysql.NewUserReader()
-		userWriter     = mysql.NewUserWriter()
-		deviceReader   = mysql.NewDeviceReader()
-		deviceWriter   = mysql.NewDeviceWriter()
+		userReader     = user.NewReader()
+		userWriter     = user.NewWriter()
+		deviceReader   = device.NewReader()
+		deviceWriter   = device.NewWriter()
 	)
 
 	registerDeviceUsecase := register.New(

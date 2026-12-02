@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package mysql
+package device
 
 import (
 	"context"
@@ -12,23 +12,24 @@ import (
 	"xchat/services/iam/internal/application/device/issueticket"
 	"xchat/services/iam/internal/domain/device"
 	"xchat/services/iam/internal/domain/user"
-	"xchat/services/iam/internal/infrastructure/mysql/model"
+
+	"xchat/pkg/database/sql"
 
 	"gorm.io/gorm"
 )
 
-type DeviceReader struct{}
+type Reader struct{}
 
-// NewDeviceReader creates the MySQL reader used to get device.
-func NewDeviceReader() DeviceReader {
-	return DeviceReader{}
+// NewReader creates the MySQL reader used to get device.
+func NewReader() Reader {
+	return Reader{}
 }
 
 // GetMeta reads the user ID of the owner, the state, and the identity public
 // key of the device. It returns nil if the device does not exist or is
 // deleted. The soft delete of model.Device adds the deleted_at condition.
-func (dr *DeviceReader) GetMeta(dbCtx context.Context, deviceID device.ID) (*issueticket.DeviceMeta, error) {
-	db, err := gormDB(dbCtx)
+func (r *Reader) GetMeta(dbCtx context.Context, deviceID device.ID) (*issueticket.DeviceMeta, error) {
+	db, err := sql.ExtractDB(dbCtx)
 	if err != nil {
 		return nil, err
 	}
@@ -43,8 +44,8 @@ func (dr *DeviceReader) GetMeta(dbCtx context.Context, deviceID device.ID) (*iss
 	// The users table also has the columns id and state. Each column must
 	// have its table name, or MySQL rejects the query as ambiguous.
 	var deviceRecord record
-	err = db.
-		Model(&model.Device{}).
+	err = db.(*gorm.DB).
+		Model(&Device{}).
 		Select([]string{
 			"users.id AS user_id",
 			"users.state AS user_state",

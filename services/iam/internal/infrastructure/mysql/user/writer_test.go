@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package mysql
+package user
 
 import (
 	"context"
@@ -234,7 +234,7 @@ func Test_UserWriter_Create(t *testing.T) {
 
 			var (
 				err    error
-				writer = NewUserWriter()
+				writer = NewWriter()
 			)
 
 			err = db.Transaction(f.ctx, sql.TxSourcePrimary, func(dbCtx context.Context) error {

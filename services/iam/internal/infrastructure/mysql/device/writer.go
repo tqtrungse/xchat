@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package mysql
+package device
 
 import (
 	"context"
@@ -11,9 +11,10 @@ import (
 	"strings"
 
 	"xchat/services/iam/internal/domain/device"
-	"xchat/services/iam/internal/infrastructure/mysql/model"
 
 	"xchat/pkg/database/sql"
+
+	"gorm.io/gorm"
 )
 
 // deviceUniqueIndexPrefix is the prefix of the name of each unique index of the
@@ -21,28 +22,29 @@ import (
 // unique_index_devices_on_identity_pub.
 const deviceUniqueIndexPrefix = "unique_index_devices_on_"
 
-type DeviceWriter struct{}
+type Writer struct{}
 
-// NewDeviceWriter creates the MySQL writer used to create/update/delete device.
-func NewDeviceWriter() DeviceWriter {
-	return DeviceWriter{}
+// NewWriter creates the MySQL writer used to create/update/delete device.
+func NewWriter() Writer {
+	return Writer{}
 }
 
-func (dw *DeviceWriter) Create(dbCtx context.Context, info device.Info) error {
-	db, err := gormDB(dbCtx)
+func (w *Writer) Create(dbCtx context.Context, info device.Info) error {
+	db, err := sql.ExtractDB(dbCtx)
 	if err != nil {
 		return err
 	}
 
-	deviceModel := &model.Device{
-		ID:          info.ID,
-		UserID:      info.UserID,
-		Name:        info.Name,
-		State:       info.State,
-		IdentityPub: info.IdentityPub,
-		PeerPub:     info.PeerPub,
-	}
-	err = db.Create(deviceModel).Error
+	err = db.(*gorm.DB).
+		Create(&Device{
+			ID:          info.ID,
+			UserID:      info.UserID,
+			Name:        info.Name,
+			State:       info.State,
+			IdentityPub: info.IdentityPub,
+			PeerPub:     info.PeerPub,
+		}).
+		Error
 	if err == nil {
 		return nil
 	}

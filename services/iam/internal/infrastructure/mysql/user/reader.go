@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package mysql
+package user
 
 import (
 	"context"
@@ -11,32 +11,37 @@ import (
 	"math"
 
 	"xchat/services/iam/internal/domain/user"
-	"xchat/services/iam/internal/infrastructure/mysql/model"
+	"xchat/services/iam/internal/infrastructure/mysql/device"
+
+	"xchat/pkg/database/sql"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-type UserReader struct{}
+type Reader struct{}
 
-// NewUserReader creates the MySQL reader used to get/list user.
-func NewUserReader() UserReader {
-	return UserReader{}
+// NewReader creates the MySQL reader used to get/list user.
+func NewReader() Reader {
+	return Reader{}
 }
 
-func (ur *UserReader) Get(dbCtx context.Context, userID user.ID, locking bool) (*user.Info, error) {
-	db, err := gormDB(dbCtx)
+func (r *Reader) Get(dbCtx context.Context, userID user.ID, locking bool) (*user.Info, error) {
+	db, err := sql.ExtractDB(dbCtx)
 	if err != nil {
 		return nil, err
 	}
 
-	userQuery := db.Where("id = ?", userID)
+	userQuery := db.(*gorm.DB).Where("id = ?", userID)
 	if locking {
 		userQuery = userQuery.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
 	}
 
-	var record model.User
-	if err = userQuery.Take(&record).Error; err != nil {
+	var record User
+	err = userQuery.
+		Take(&record).
+		Error
+	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}
@@ -50,11 +55,12 @@ func (ur *UserReader) Get(dbCtx context.Context, userID user.ID, locking bool) (
 	// read before this count. Such a read makes an older read view. The count
 	// can then miss a new device. The user can then exceed the device limit.
 	var numDevices int64
-	if err = db.
-		Model(&model.Device{}).
+	err = db.(*gorm.DB).
+		Model(&device.Device{}).
 		Where("user_id = ?", userID).
 		Count(&numDevices).
-		Error; err != nil {
+		Error
+	if err != nil {
 		return nil, err
 	}
 
