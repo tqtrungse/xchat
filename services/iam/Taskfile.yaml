@@ -58,7 +58,7 @@ tasks:
     desc: Run the IAM tests
     dir: '{{.TASKFILE_DIR}}'
     cmds:
-      - go test ./...
+      - go test -timeout 120s -race -count=1 ./...
 
   build:
     desc: Build the IAM module
