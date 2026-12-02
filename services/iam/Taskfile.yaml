@@ -46,6 +46,7 @@ tasks:
     dir: '{{.TASKFILE_DIR}}'
     cmds:
       - golangci-lint run ./...
+      - go-cleanarch -interfaces handler
 
   vet:
     desc: Run go vet on IAM
