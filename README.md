@@ -8,6 +8,7 @@ The repository has one Go module for each deployable and for the shared code.
 ```
 go.work
 pkg/                 one Go module for each folder:
+  aws/               module xchat/pkg/aws: AWS clients (Secrets Manager)
   bytesconv/         module xchat/pkg/bytesconv
   collection/        module xchat/pkg/collection
   config/            module xchat/pkg/config

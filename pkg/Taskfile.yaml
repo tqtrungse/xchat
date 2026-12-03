@@ -2,6 +2,7 @@ version: '3'
 
 vars:
   ALL_MODULES:
+    - aws
     - bytesconv
     - collection
     - config
