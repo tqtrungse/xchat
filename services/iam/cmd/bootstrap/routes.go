@@ -27,15 +27,17 @@ import (
 )
 
 // buildRoutes connects the dependencies of each use case by hand and gives the
-// HTTP handlers that serve them. It opens the database. closeFn closes the
-// database. The caller calls closeFn after the server stops, and not before:
-// a request that is still active uses the database.
+// HTTP handlers that serve them. secretReader reads each secret that the config
+// names. It opens the database. closeFn closes the database. The caller calls
+// closeFn after the server stops, and not before: a request that is still active
+// uses the database.
 //
 // To add a use case, build its dependencies here, make its handler, and append
 // the handler to the result.
 func buildRoutes(
 	ctx context.Context,
 	loader config.Loader,
+	secretReader SecretReader,
 	logger *log.Logger,
 	rejections *reject.Stats[rejection.Reason],
 ) (routes []iamhttp.Mounter, closeFn func() error, err error) {
@@ -56,7 +58,7 @@ func buildRoutes(
 
 	// Read and validate all config before the database opens. A wrong config then
 	// does not open a connection.
-	ticketSigner, err := loadTicketSigner(loader)
+	ticketSigner, err := loadTicketSigner(ctx, loader, secretReader)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to load the ticket signer: %w", err)
 	}

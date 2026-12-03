@@ -15,6 +15,7 @@ import (
 	iamhttp "xchat/services/iam/internal/adapter/http"
 	"xchat/services/iam/internal/adapter/http/rejection"
 
+	awssecret "xchat/pkg/aws/secret"
 	"xchat/pkg/config"
 	"xchat/pkg/log"
 	"xchat/pkg/reject"
@@ -59,7 +60,14 @@ func Run(ctx, abort context.Context, env config.Env) (retErr error) {
 		rejection.Names(),
 	)
 
-	routes, closeDB, err := buildRoutes(ctx, loader, logger, rejections)
+	// IAM reads each secret from AWS Secrets Manager. New only reads the AWS
+	// Config, and sends no request.
+	secretReader, err := awssecret.New(ctx)
+	if err != nil {
+		return err
+	}
+
+	routes, closeDB, err := buildRoutes(ctx, loader, secretReader, logger, rejections)
 	if err != nil {
 		return err
 	}

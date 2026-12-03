@@ -82,7 +82,7 @@ type jsonFrame struct {
 
 // rejectDuplicateKeys returns errDuplicateKey if an object in data has the
 // same key two times. hub.Parse keeps the last value of a duplicate key.
-// Thus two different values in one file can go unnoticed.
+// Thus, two different values in one file can go unnoticed.
 //
 // The check reads the JSON tokens. It does not read the lines, so it works for
 // each layout of the JSON data. The decoder unescapes each key, so "key_id"

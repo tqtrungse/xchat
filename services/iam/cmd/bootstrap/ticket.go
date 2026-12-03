@@ -6,10 +6,12 @@
 package bootstrap
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"xchat/services/iam/internal/infrastructure/crypto"
@@ -17,19 +19,41 @@ import (
 	"xchat/pkg/config"
 )
 
-func loadTicketSigner(loader config.Loader) (*crypto.TicketSigner, error) {
+const ticketSigningSecretIDKey = "TICKET_SIGNING_SECRET_ID"
+
+// loadTicketSigner makes the signer with the seed that TICKET_SIGNING_KEY_ID
+// names. reader reads the key ring from the secret that TICKET_SIGNING_SECRET_ID
+// names.
+func loadTicketSigner(
+	ctx context.Context,
+	loader config.Loader,
+	reader SecretReader,
+) (*crypto.TicketSigner, error) {
 	id := loader.GetUint8("TICKET_SIGNING_KEY_ID")
 	if id == 0 {
 		return nil, errors.New("invalid TICKET_SIGNING_KEY_ID")
 	}
 
-	seed, err := parseTicketSigningPrivate(loader.GetString("TICKET_SIGNING_PRIVATE_KEY"))
+	keysValue, err := readSecret(ctx, loader, reader, ticketSigningSecretIDKey)
 	if err != nil {
 		return nil, err
 	}
 
+	seedsByVersion, err := parseTicketSigningKeys(keysValue)
+	if err != nil {
+		return nil, err
+	}
+	seed, exists := seedsByVersion[id]
+	if !exists {
+		clearTicketSigningKeys(seedsByVersion)
+		return nil, fmt.Errorf(
+			"TICKET_SIGNING_KEY_ID %d is not in the ticket signing key ring",
+			id,
+		)
+	}
+
 	signer, err := crypto.NewTicketSigner(id, seed)
-	clear(seed[:cap(seed)])
+	clearTicketSigningKeys(seedsByVersion)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize ticket signer: %w", err)
 	}
@@ -37,19 +61,71 @@ func loadTicketSigner(loader config.Loader) (*crypto.TicketSigner, error) {
 	return signer, nil
 }
 
-// parseTicketSigningPrivate decodes a 32-byte Ed25519 seed for IAM.
-// The caller must clear the returned seed after NewTicketSigner copies it.
-func parseTicketSigningPrivate(value string) ([]byte, error) {
-	seed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(value))
-	if err != nil {
-		clear(seed[:cap(seed)])
-		return nil, fmt.Errorf("decode ticket signing seed: %w", err)
+// parseTicketSigningKeys decodes the key ring. The key ring holds the pairs
+// version:base64 in a comma-separated list. Each value is a 32-byte
+// Ed25519 seed. The function rejects an empty list, an invalid version, a value
+// that is not base64, a seed of another length, and a duplicate version. An
+// error contains a version only, and not a seed value. The caller must clear the
+// result.
+func parseTicketSigningKeys(value string) (map[uint8][]byte, error) {
+	value = strings.TrimSpace(value)
+	if len(value) == 0 {
+		return nil, errors.New("ticket signing key ring is empty")
 	}
 
-	if len(seed) != ed25519.SeedSize {
-		clear(seed[:cap(seed)])
-		return nil, fmt.Errorf("ticket signing seed: want %d bytes, got %d", ed25519.SeedSize, len(seed))
+	seedsByVersion := make(map[uint8][]byte)
+	fail := func(err error) (map[uint8][]byte, error) {
+		clearTicketSigningKeys(seedsByVersion)
+		return nil, err
 	}
+	for _, entry := range strings.Split(value, ",") {
+		entry = strings.TrimSpace(entry)
+		if len(entry) == 0 {
+			continue
+		}
 
-	return seed, nil
+		versionValue, seedValue, found := strings.Cut(entry, ":")
+		if !found {
+			return fail(errors.New("ticket signing key ring entry must have the form version:base64"))
+		}
+		version, err := strconv.ParseUint(strings.TrimSpace(versionValue), 10, 8)
+		if err != nil || version == 0 {
+			return fail(errors.New("ticket signing key ring has an invalid version"))
+		}
+
+		seed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(seedValue))
+		if err != nil {
+			clear(seed[:cap(seed)])
+			return fail(fmt.Errorf(
+				"decode ticket signing seed of version %d: %w",
+				version,
+				err,
+			))
+		}
+		if len(seed) != ed25519.SeedSize {
+			clear(seed[:cap(seed)])
+			return fail(fmt.Errorf(
+				"ticket signing seed of version %d: want %d bytes, got %d",
+				version,
+				ed25519.SeedSize,
+				len(seed),
+			))
+		}
+		if _, exists := seedsByVersion[uint8(version)]; exists {
+			clear(seed[:cap(seed)])
+			return fail(fmt.Errorf(
+				"ticket signing key ring has a duplicate version %d",
+				version,
+			))
+		}
+		seedsByVersion[uint8(version)] = seed
+	}
+	return seedsByVersion, nil
+}
+
+// clearTicketSigningKeys clears each seed of the key ring.
+func clearTicketSigningKeys(seedsByVersion map[uint8][]byte) {
+	for _, seed := range seedsByVersion {
+		clear(seed[:cap(seed)])
+	}
 }

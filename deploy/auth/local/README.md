@@ -71,8 +71,8 @@ scripts/local/iam.sh
 ```
 
 The script creates a self-signed certificate for `localhost`. It also generates
-an Ed25519 ticket signing key and a **fake** hub descriptor, if the config has
-none. No hub holds the private key of the fake descriptor, so a client cannot
+an Ed25519 ticket signing key in the local AWS Secrets Manager (moto), and a
+**fake** hub descriptor, if they do not exist. The script needs the AWS CLI. No hub holds the private key of the fake descriptor, so a client cannot
 use a ticket from this setup to connect to a hub. The script runs IAM with
 `-env=local`. IAM reports readiness after it loads the JWKS:
 

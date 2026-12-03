@@ -28,13 +28,13 @@ Code generation. Do not edit the output by hand:
 Local run:
 
 ```bash
-task infra:up        # docker compose: MySQL (host port 9999) and Keycloak (http://localhost:8180)
+task infra:up        # docker compose: MySQL (host port 9999), Keycloak (http://localhost:8180), and moto as AWS Secrets Manager (http://127.0.0.1:4566)
 task iam:dbmigrate   # apply services/iam/db/schemas with ridgepole (Schemafile includes *.schema)
-task iam:run         # scripts/local/iam.sh: makes a self-signed cert, a ticket signing key, a fake hub descriptor, then runs IAM
+task iam:run         # scripts/local/iam.sh: makes a self-signed cert, a ticket signing key in moto, a fake hub descriptor, then runs IAM
 task iam:token       # access token of the local Keycloak test user
 ```
 
-`task iam:run` needs `services/iam/cmd/.local.env`. Copy it from `.template.env`. `deploy/auth/local/.env` and `deploy/mysql/local/.env` (from `.template`) must exist for `infra.sh`. See `deploy/auth/local/README.md`.
+`task iam:run` needs `services/iam/cmd/.local.env`. Copy it from `.template.env`. It also needs the AWS CLI and the moto container of `task infra:up`, because IAM reads each secret from AWS Secrets Manager (`*_SECRET_ID` settings), never from the config. `deploy/auth/local/.env` and `deploy/mysql/local/.env` (from `.template`) must exist for `infra.sh`. See `deploy/auth/local/README.md`.
 
 ## Repository layout
 

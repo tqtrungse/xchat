@@ -10,9 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"xchat/services/iam/cmd/bootstrap/mocks"
+
 	"xchat/pkg/config"
 
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 )
 
 // mapLoader is a config.Loader that reads strings and integers from a map. A
@@ -62,11 +65,12 @@ func TestBuildRoutesFailsBeforeOpeningTheDatabase(t *testing.T) {
 		"INSTANCE_ID": "0",
 	}
 
-	// The private key is a Base64 Ed25519 seed of 32 zero bytes. It is a test
-	// value only.
+	// The secret holds a key ring with version 1 and a Base64 Ed25519 seed of 32
+	// zero bytes. It is a test value only.
+	validKeyRing := "1:" + strings.Repeat("A", 43) + "="
 	ticketSigning := map[string]string{
-		"TICKET_SIGNING_KEY_ID":      "1",
-		"TICKET_SIGNING_PRIVATE_KEY": strings.Repeat("A", 43) + "=",
+		"TICKET_SIGNING_KEY_ID":    "1",
+		"TICKET_SIGNING_SECRET_ID": testTicketSigningSecretID,
 	}
 
 	merge := func(parts ...map[string]string) map[string]string {
@@ -80,9 +84,11 @@ func TestBuildRoutesFailsBeforeOpeningTheDatabase(t *testing.T) {
 	}
 
 	for _, test := range []struct {
-		name    string
-		values  map[string]string
-		wantErr string
+		name        string
+		values      map[string]string
+		expectRead  bool
+		secretValue string
+		wantErr     string
 	}{
 		{
 			name:    "missing database config",
@@ -110,23 +116,45 @@ func TestBuildRoutesFailsBeforeOpeningTheDatabase(t *testing.T) {
 			wantErr: "invalid TICKET_SIGNING_KEY_ID",
 		},
 		{
-			name: "invalid ticket signing private key",
-			values: merge(database, machine, map[string]string{
-				"TICKET_SIGNING_KEY_ID":      "1",
-				"TICKET_SIGNING_PRIVATE_KEY": "not-base64",
-			}),
-			wantErr: "decode ticket signing seed",
+			name:    "missing ticket signing secret ID",
+			values:  merge(database, machine, map[string]string{"TICKET_SIGNING_KEY_ID": "1"}),
+			wantErr: "TICKET_SIGNING_SECRET_ID is required",
 		},
 		{
-			name:    "missing hub descriptor file",
-			values:  merge(database, machine, ticketSigning),
-			wantErr: "HUB_NOISE_DESCRIPTOR_FILE is required",
+			name:        "invalid ticket signing key ring",
+			values:      merge(database, machine, ticketSigning),
+			expectRead:  true,
+			secretValue: "1:not-base64",
+			wantErr:     "decode ticket signing seed",
+		},
+		{
+			name:        "missing hub descriptor file",
+			values:      merge(database, machine, ticketSigning),
+			expectRead:  true,
+			secretValue: validKeyRing,
+			wantErr:     "HUB_NOISE_DESCRIPTOR_FILE is required",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			routes, closeFn, err := buildRoutes(t.Context(), mapLoader{values: test.values}, nil, nil)
+			// A read that the test does not expect fails the test. Thus, the
+			// cases that fail earlier also check that no secret read happens.
+			controller := gomock.NewController(t)
+			reader := mocks.NewMockSecretReader(controller)
+			if test.expectRead {
+				reader.EXPECT().
+					Read(gomock.Any(), testTicketSigningSecretID).
+					Return(test.secretValue, nil)
+			}
+
+			routes, closeFn, err := buildRoutes(
+				t.Context(),
+				mapLoader{values: test.values},
+				reader,
+				nil,
+				nil,
+			)
 
 			require.ErrorContains(t, err, test.wantErr)
 			require.Nil(t, routes)

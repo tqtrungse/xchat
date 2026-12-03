@@ -11,6 +11,8 @@ import (
 	"encoding/base64"
 	"testing"
 
+	"xchat/services/iam/cmd/bootstrap/mocks"
+	"xchat/services/iam/internal/infrastructure/crypto"
 	"xchat/services/internal/shared/ticket"
 	"xchat/services/internal/shared/ticket/tickettest"
 
@@ -18,39 +20,53 @@ import (
 
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 )
 
-func TestParseTicketSigningPrivate(t *testing.T) {
-	seed := bytes.Repeat([]byte{0xB2}, ed25519.SeedSize)
-	got, err := parseTicketSigningPrivate(" \n" + base64.StdEncoding.EncodeToString(seed) + " \t")
-	require.NoError(t, err)
-	require.Equal(t, seed, got)
-	clear(got[:cap(got)])
+func TestParseTicketSigningKeys(t *testing.T) {
+	t.Parallel()
 
-	values := []string{
+	firstSeed := bytes.Repeat([]byte{0xB2}, ed25519.SeedSize)
+	secondSeed := bytes.Repeat([]byte{0xB3}, ed25519.SeedSize)
+	firstValue := base64.StdEncoding.EncodeToString(firstSeed)
+	secondValue := base64.StdEncoding.EncodeToString(secondSeed)
+
+	got, err := parseTicketSigningKeys(" \n1:" + firstValue + " , 2:" + secondValue + " \t")
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.Equal(t, firstSeed, got[1])
+	require.Equal(t, secondSeed, got[2])
+
+	// The caller clears the key ring after it makes the signer.
+	clearTicketSigningKeys(got)
+	require.Equal(t, make([]byte, ed25519.SeedSize), got[1])
+	require.Equal(t, make([]byte, ed25519.SeedSize), got[2])
+
+	for _, value := range []string{
 		"",
-		"not-base64",
-		base64.StdEncoding.EncodeToString(make([]byte, ed25519.SeedSize-1)),
-		base64.StdEncoding.EncodeToString(make([]byte, ed25519.SeedSize+1)),
-		base64.StdEncoding.EncodeToString(make([]byte, ed25519.PrivateKeySize)),
-	}
-	for _, value := range values {
-		got, err = parseTicketSigningPrivate(value)
+		"1",
+		"x:" + firstValue,
+		"0:" + firstValue,
+		"1:not-base64",
+		"1:" + base64.StdEncoding.EncodeToString(make([]byte, ed25519.SeedSize-1)),
+		"1:" + base64.StdEncoding.EncodeToString(make([]byte, ed25519.SeedSize+1)),
+		"1:" + base64.StdEncoding.EncodeToString(make([]byte, ed25519.PrivateKeySize)),
+		"1:" + firstValue + ",1:" + secondValue,
+	} {
+		got, err = parseTicketSigningKeys(value)
 		require.Error(t, err)
 		require.Nil(t, got)
+		require.NotContains(t, err.Error(), firstValue, "an error must not contain a seed")
+		require.NotContains(t, err.Error(), secondValue, "an error must not contain a seed")
 	}
 }
 
-func TestLoadTicketSignerSignsWithoutEncryptionConfiguration(t *testing.T) {
-	loader := viper.New()
-	seed := tickettest.SigningSeed()
-	loader.Set("TICKET_SIGNING_KEY_ID", 7)
-	loader.Set("TICKET_SIGNING_PRIVATE_KEY", base64.StdEncoding.EncodeToString(seed))
-	signer, err := loadTicketSigner(loader)
-	require.NoError(t, err)
+// requireSignsWith checks that signer signs a ticket with the key ID 7 and the
+// key of seed.
+func requireSignsWith(t *testing.T, signer *crypto.TicketSigner, seed []byte) {
+	t.Helper()
 
-	in := tickettest.New()
-	wire, err := signer.Sign(in)
+	wire, err := signer.Sign(tickettest.New())
 	require.NoError(t, err)
 	t.Cleanup(func() { slicepool.PutZeroed(wire) })
 
@@ -62,18 +78,102 @@ func TestLoadTicketSignerSignsWithoutEncryptionConfiguration(t *testing.T) {
 	message := ticket.SigningMessage(unsigned)
 	t.Cleanup(func() { slicepool.PutZeroed(message) })
 	require.True(t, ed25519.Verify(key, message, wire[len(unsigned):]))
+}
 
-	for _, tc := range []struct {
-		key   string
-		value any
+const testTicketSigningSecretID = "xchat/iam/test/ticket-signing-keys"
+
+// newTicketSigningLoader gives a config with the key ID 7 and the secret ID of
+// the key ring.
+func newTicketSigningLoader() *viper.Viper {
+	loader := viper.New()
+	loader.Set("TICKET_SIGNING_KEY_ID", 7)
+	loader.Set("TICKET_SIGNING_SECRET_ID", testTicketSigningSecretID)
+	return loader
+}
+
+func TestLoadTicketSignerSignsWithCurrentKey(t *testing.T) {
+	t.Parallel()
+
+	seed := tickettest.SigningSeed()
+	oldSeed := bytes.Repeat([]byte{0xB4}, ed25519.SeedSize)
+
+	controller := gomock.NewController(t)
+	reader := mocks.NewMockSecretReader(controller)
+	reader.EXPECT().
+		Read(gomock.Any(), testTicketSigningSecretID).
+		Return(
+			"1:"+base64.StdEncoding.EncodeToString(oldSeed)+","+
+				"7:"+base64.StdEncoding.EncodeToString(seed),
+			nil,
+		)
+
+	signer, err := loadTicketSigner(t.Context(), newTicketSigningLoader(), reader)
+	require.NoError(t, err)
+	requireSignsWith(t, signer, seed)
+}
+
+func TestLoadTicketSignerFails(t *testing.T) {
+	t.Parallel()
+
+	oldValue := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0xB4}, ed25519.SeedSize))
+
+	for _, test := range []struct {
+		name        string
+		key         string
+		value       any
+		expectRead  bool
+		secretValue string
+		wantErr     string
 	}{
-		{"TICKET_SIGNING_KEY_ID", 0},
-		{"TICKET_SIGNING_PRIVATE_KEY", "not-base64"},
+		{
+			name:       "key ID is zero",
+			key:        "TICKET_SIGNING_KEY_ID",
+			value:      0,
+			expectRead: false,
+			wantErr:    "invalid TICKET_SIGNING_KEY_ID",
+		},
+		{
+			name:       "secret ID is absent",
+			key:        "TICKET_SIGNING_SECRET_ID",
+			value:      "",
+			expectRead: false,
+			wantErr:    "TICKET_SIGNING_SECRET_ID is required",
+		},
+		{
+			name:        "seed is not base64",
+			expectRead:  true,
+			secretValue: "7:not-base64",
+			wantErr:     "decode ticket signing seed of version 7",
+		},
+		{
+			name:        "key ID is not in the key ring",
+			expectRead:  true,
+			secretValue: "1:" + oldValue,
+			wantErr:     "TICKET_SIGNING_KEY_ID 7 is not in the ticket signing key ring",
+		},
 	} {
-		old := loader.Get(tc.key)
-		loader.Set(tc.key, tc.value)
-		_, err = loadTicketSigner(loader)
-		require.Error(t, err)
-		loader.Set(tc.key, old)
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			loader := newTicketSigningLoader()
+			if len(test.key) != 0 {
+				loader.Set(test.key, test.value)
+			}
+
+			// A call that the test does not expect fails the test. Thus, the
+			// cases with a config error also check that no read happens.
+			controller := gomock.NewController(t)
+			reader := mocks.NewMockSecretReader(controller)
+			if test.expectRead {
+				reader.EXPECT().
+					Read(gomock.Any(), testTicketSigningSecretID).
+					Return(test.secretValue, nil)
+			}
+
+			signer, err := loadTicketSigner(t.Context(), loader, reader)
+			require.ErrorContains(t, err, test.wantErr)
+			require.Nil(t, signer)
+			require.NotContains(t, err.Error(), oldValue, "an error must not contain a seed")
+		})
 	}
 }

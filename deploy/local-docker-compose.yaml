@@ -32,6 +32,17 @@ services:
     tty: true
     stdin_open: true
 
+  # A local AWS Secrets Manager (moto). IAM reads its secrets from it in a local
+  # run. moto keeps the secrets in memory only, so a restart loses them.
+  # scripts/local/iam.sh creates them again. The host port is the port of
+  # LocalStack, so the endpoint stays the same with either emulator.
+  secrets:
+    image: motoserver/moto:5.2.6
+    container_name: xchat-secrets
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4566:5000"
+
   mysql:
     image: mysql:8.0
     restart: unless-stopped

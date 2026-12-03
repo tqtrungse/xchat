@@ -6,8 +6,13 @@
 #
 # The script prepares the local files that IAM needs:
 #   - a self-signed certificate for localhost;
-#   - an Ed25519 key to sign tickets, if the config has none;
+#   - an Ed25519 key to sign tickets in the local AWS Secrets Manager (moto, see
+#     deploy/local-docker-compose.yaml), if the secret does not exist;
 #   - a FAKE descriptor of the hub, if the config has no descriptor file.
+#
+# IAM reads each secret from AWS Secrets Manager. The script removes the AWS
+# settings of the user, and points the AWS CLI and the AWS SDK of IAM to the
+# local endpoint with fake credentials.
 
 set -euo pipefail
 
@@ -22,6 +27,11 @@ KEY_FILE="$LOCAL_DIR/.local.key"
 # The default path of the fake hub descriptor. The script writes only this file.
 LOCAL_DESCRIPTOR_FILE="$LOCAL_DIR/.local.hub-descriptor.json"
 TEMPLATE_FILE="$SERVICE_DIR/cmd/.template.env"
+
+# The local AWS Secrets Manager of deploy/local-docker-compose.yaml, and the
+# default name of the secret that holds the ticket signing key ring.
+LOCAL_SECRETS_ENDPOINT="http://127.0.0.1:4566"
+LOCAL_TICKET_SIGNING_SECRET_ID="xchat/iam/local/ticket-signing-keys"
 
 # The values of the fake hub descriptor. They must match hub.Descriptor.Validate.
 HUB_LOCAL_ADDRESS="localhost:2009"
@@ -84,26 +94,105 @@ set_config() {
   TEMP_FILE=""
 }
 
-# IAM signs each ticket with an Ed25519 seed. Keep a configured key stable, and
-# generate a key only for an empty value or a placeholder.
-if [[ -z "$(get_config TICKET_SIGNING_KEY_ID)" ]]; then
-  set_config TICKET_SIGNING_KEY_ID 1
+# Remove each KEY= line from the config file. The function keeps the other lines.
+delete_config() {
+  local key="$1"
+  TEMP_FILE="$(mktemp "$CONFIG_FILE.XXXXXX")"
+  DELETE_KEY="$key" awk 'index($0, ENVIRON["DELETE_KEY"] "=") != 1' "$CONFIG_FILE" > "$TEMP_FILE"
+  mv -f -- "$TEMP_FILE" "$CONFIG_FILE"
+  TEMP_FILE=""
+}
+
+if ! command -v aws >/dev/null 2>&1; then
+  echo "The AWS CLI is required to prepare the local secret store" >&2
+  exit 1
 fi
 
-TICKET_SIGNING_PRIVATE_KEY="$(get_config TICKET_SIGNING_PRIVATE_KEY)"
-if [[ -z "$TICKET_SIGNING_PRIVATE_KEY" || "$TICKET_SIGNING_PRIVATE_KEY" == *"<"* ]]; then
-  # The last 32 bytes of the PKCS#8 DER form are the seed. The pipe keeps the
-  # private key out of the file system.
-  TICKET_SIGNING_PRIVATE_KEY="$(
+# Use the local secret store and fake credentials only. Remove each AWS_*
+# variable, and do not read the shared AWS files. A profile, including the
+# default profile, can set ignore_configured_endpoint_urls. The AWS CLI and the
+# AWS SDK of IAM then ignore the local endpoint, and send each request to AWS.
+# AWS rejects the fake credentials, but the request still leaves the machine.
+for name in $(compgen -e | grep '^AWS_' || true); do
+  unset "$name"
+done
+export AWS_CONFIG_FILE=/dev/null
+export AWS_SHARED_CREDENTIALS_FILE=/dev/null
+export AWS_REGION="us-east-1"
+export AWS_ACCESS_KEY_ID="local"
+export AWS_SECRET_ACCESS_KEY="local"
+export AWS_ENDPOINT_URL_SECRETS_MANAGER="$LOCAL_SECRETS_ENDPOINT"
+# Do not look for an EC2 instance role or region at 169.254.169.254.
+export AWS_EC2_METADATA_DISABLED=true
+
+if ! aws secretsmanager list-secrets --max-results 1 >/dev/null 2>&1; then
+  echo "The local secret store at $LOCAL_SECRETS_ENDPOINT does not answer." >&2
+  echo "Start it with: task infra:up" >&2
+  exit 1
+fi
+
+# Print a new key ring with one Ed25519 seed of version 1. The last 32 bytes of
+# the PKCS#8 DER form are the seed. The pipe keeps the private key out of the
+# file system.
+new_ticket_signing_keys() {
+  printf '1:%s' "$(
     openssl genpkey -algorithm ED25519 |
       openssl pkey -outform DER |
       tail -c 32 |
       openssl base64 -A
   )"
-  set_config TICKET_SIGNING_PRIVATE_KEY "$TICKET_SIGNING_PRIVATE_KEY"
-  echo "Generated TICKET_SIGNING_PRIVATE_KEY in $CONFIG_FILE" >&2
+}
+
+# IAM signs each ticket with an Ed25519 seed. The key ring holds version:seed
+# pairs. An older config holds the key in TICKET_SIGNING_KEYS, or a single seed
+# in TICKET_SIGNING_PRIVATE_KEY. If the secret does not exist, the script moves
+# that key to the secret store, so that the key stays stable. It ignores an empty
+# value or a placeholder.
+TICKET_SIGNING_KEYS="$(get_config TICKET_SIGNING_KEYS)"
+if [[ -z "$TICKET_SIGNING_KEYS" ]]; then
+  TICKET_SIGNING_PRIVATE_KEY="$(get_config TICKET_SIGNING_PRIVATE_KEY)"
+  if [[ -n "$TICKET_SIGNING_PRIVATE_KEY" ]]; then
+    TICKET_SIGNING_KEYS="1:$TICKET_SIGNING_PRIVATE_KEY"
+  fi
+  unset TICKET_SIGNING_PRIVATE_KEY
 fi
-unset TICKET_SIGNING_PRIVATE_KEY
+if [[ "$TICKET_SIGNING_KEYS" == *"<"* ]]; then
+  TICKET_SIGNING_KEYS=""
+fi
+
+TICKET_SIGNING_SECRET_ID="$(get_config TICKET_SIGNING_SECRET_ID)"
+if [[ -z "$TICKET_SIGNING_SECRET_ID" ]]; then
+  TICKET_SIGNING_SECRET_ID="$LOCAL_TICKET_SIGNING_SECRET_ID"
+  set_config TICKET_SIGNING_SECRET_ID "$TICKET_SIGNING_SECRET_ID"
+fi
+
+# moto keeps the secrets in memory, so a restart of the container loses them.
+# Then create the secret again.
+if ! aws secretsmanager describe-secret --secret-id "$TICKET_SIGNING_SECRET_ID" >/dev/null 2>&1; then
+  if [[ -z "$TICKET_SIGNING_KEYS" ]]; then
+    TICKET_SIGNING_KEYS="$(new_ticket_signing_keys)"
+  fi
+  # The value goes through stdin, so it does not appear in the process list.
+  printf '%s' "$TICKET_SIGNING_KEYS" |
+    aws secretsmanager create-secret \
+      --name "$TICKET_SIGNING_SECRET_ID" \
+      --secret-string file:///dev/stdin >/dev/null
+  echo "Created the secret $TICKET_SIGNING_SECRET_ID in $LOCAL_SECRETS_ENDPOINT" >&2
+fi
+unset TICKET_SIGNING_KEYS
+
+# IAM does not read a key from the config. Remove the old keys, so that the file
+# holds no ticket signing key.
+for old_key in TICKET_SIGNING_KEYS TICKET_SIGNING_PRIVATE_KEY; do
+  if grep -qE "^$old_key=" "$CONFIG_FILE"; then
+    delete_config "$old_key"
+    echo "Removed $old_key from $CONFIG_FILE" >&2
+  fi
+done
+
+if [[ -z "$(get_config TICKET_SIGNING_KEY_ID)" ]]; then
+  set_config TICKET_SIGNING_KEY_ID 1
+fi
 
 # The hub is not part of this repository yet. For a local run, the script makes
 # a descriptor with a random X25519 public key. Nobody holds the private key, so
