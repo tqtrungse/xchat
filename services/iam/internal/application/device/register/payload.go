@@ -10,8 +10,11 @@ type Request struct {
 	// Username is the name that the user types.
 	Username string `json:"username"`
 
-	// Password is the SHA-256 digest of the password that the user types. The
-	// client makes the digest, so the server does not receive the password.
+	// Password is the credential of the user. The client applies Unicode NFC to
+	// the password, then Argon2id with t=3, m=64 MiB, p=1, and a 16-byte salt
+	// that it derives from the username. It sends the 32-byte result as standard
+	// base64 in this field. The password-credential spec has the formula. IAM
+	// hashes the value again and stores only that hash.
 	Password []byte `json:"password"`
 
 	// DeviceName is the model and the OS name that the client reads from the

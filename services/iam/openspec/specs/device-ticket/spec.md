@@ -1,0 +1,95 @@
+# device-ticket Specification
+
+## Purpose
+
+Defines `POST /api/device/ticket`: IAM gives a registered device a short-lived
+signed ticket and the public data of the hub, so that the device can connect to
+the hub.
+
+## Requirements
+
+### Requirement: Ticket request
+The client SHALL send `{"device_id":"<decimal string>"}`. The value MUST be a
+nonzero unsigned 64-bit integer.
+
+#### Scenario: Device ID that is not a number
+- **WHEN** `device_id` is `"abc"`, `"0"`, or empty
+- **THEN** IAM answers 400 `invalid_request`
+
+### Requirement: Device of the caller only
+IAM SHALL issue a ticket only for a device that exists, is not deleted, and
+belongs to the user of the token. A missing device and a device of another user
+SHALL give the same response.
+
+#### Scenario: Device of another user
+- **WHEN** the device belongs to another user
+- **THEN** IAM answers 404 `device_not_found`
+
+#### Scenario: Deleted device
+- **WHEN** the device is deleted
+- **THEN** IAM answers 404 `device_not_found`
+
+### Requirement: Active user and device
+IAM SHALL issue a ticket only if the user and the device are both active.
+
+#### Scenario: Locked device or locked user
+- **WHEN** the device or its user is locked
+- **THEN** IAM answers 403 `device_inactive`
+
+### Requirement: Ticket response
+On success, IAM SHALL answer 200 with `ticket` (standard base64) and `hub`, the
+public descriptor of the hub: `address`, `audience`, `key_id`, `public_key`
+(base64), `protocol`, and `version`.
+
+#### Scenario: Active device
+- **WHEN** an active device of an active user asks for a ticket
+- **THEN** IAM answers 200 with a ticket and the hub descriptor
+
+### Requirement: Ticket claims
+Each ticket SHALL contain a random 16-byte ticket ID, the device ID, the issue time
+and the expiry time in Unix seconds, the identity public key of the device, and the
+audience, key ID, X25519 public key, and wire version of the hub. The lifetime
+SHALL be at most 15 seconds.
+
+#### Scenario: Ticket lifetime
+- **WHEN** IAM issues a ticket at time T
+- **THEN** the expiry is T + 15 seconds
+
+#### Scenario: Two tickets for one device
+- **WHEN** a device asks two times
+- **THEN** the two tickets have different ticket IDs
+
+### Requirement: Ticket wire format
+The ticket SHALL be `version(1) | key_id(1) | payload_len(2, LE) | payload | signature(64)`
+with version 2. The payload is, in order and little-endian:
+`ticket_id(16) | device_id(8) | issued_at(8) | expires_at(8) | identity_pub(32) |
+audience_len(2) | audience | hub_key_id(4) | hub_public_key(32) | hub_wire_version(1)`.
+
+#### Scenario: Hub parses a ticket
+- **WHEN** the hub reads the first 4 bytes
+- **THEN** it finds the version 2, the signing key ID, and the payload length
+
+### Requirement: Ticket signature
+IAM SHALL sign the ticket with Ed25519. The signed message is the signing domain
+`xxx/iam/ticket-signature/v1` followed by one zero byte, then the header and the
+payload. The key ID in the header names the signing key, so the hub can rotate keys.
+
+#### Scenario: Signature from another context
+- **WHEN** an attacker reuses an Ed25519 signature of the same key over the same bytes without the domain
+- **THEN** the hub rejects the ticket, because the domain is not in the signed message
+
+### Requirement: Validation before signing
+IAM SHALL check the claims before it signs: a nonzero ticket ID, device ID, and hub
+key ID; a valid identity key; a valid hub key that is not a low-order point; a hub
+audience of 1 to 128 printable ASCII bytes; and the supported wire version.
+
+#### Scenario: Stored identity key is not valid
+- **WHEN** the stored identity key of the device is not a valid Ed25519 key
+- **THEN** IAM does not sign and answers 500 `internal_error`
+
+### Requirement: The ticket buffer is a secret
+IAM SHALL clear the memory of the ticket after it writes the response.
+
+#### Scenario: Response is written
+- **WHEN** IAM has sent the response, or the client has left
+- **THEN** IAM sets the bytes of the ticket buffer to zero

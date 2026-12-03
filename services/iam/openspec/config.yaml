@@ -1,0 +1,18 @@
+schema: spec-driven
+
+# The OpenSpec root is services/iam. Run the openspec commands from this folder.
+context: |
+  The specs cover only the IAM service. The ticket format and the hub descriptor
+  are contracts with the hub. Their Go types are in services/internal/shared.
+  A change to them must also change the hub.
+  Write all artifacts in English. Use ASD-STE100: short sentences, active voice,
+  present tense, SHALL or MUST for a requirement.
+  A response must never contain the text of an internal error. Keep this
+  property in each spec and each design.
+  Do not put a secret value in an artifact. Name the setting that holds it.
+
+rules:
+  tasks:
+    - Each group that changes a port also regenerates its mocks with task iam:mock
+    - Each group that changes a payload.go file also runs task iam:json
+    - The last group runs task iam:all and task iam:check:isolated

@@ -99,6 +99,12 @@ ACCESS_TOKEN="$(curl -fsS -X POST \
   --data-urlencode 'password=iam-test-password' | jq -r .access_token)"
 ```
 
+The realm puts the `ext` claim in the token with `ext.user_id` and
+`ext.phone_hash`. Keycloak cannot compute an HMAC, so the test user has the
+fixed value `AQIDBAUGBwgJCgsMDQ4PEA==` (the bytes 0x01 to 0x10) in the attribute
+`phone_hash`. This value is not the hash of a real number. The contract of the
+claim is in `services/iam/openspec/specs/request-authentication/spec.md`.
+
 Send the token to an authenticated route under `/api`:
 
 ```sh

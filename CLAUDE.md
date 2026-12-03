@@ -40,7 +40,7 @@ task iam:token       # access token of the local Keycloak test user
 
 - One Go module for each deployable and for each shared library. `go.work` joins them for the editor and for local runs.
 - `pkg/<name>`: one module per folder (`xchat/pkg/jwt`, `xchat/pkg/database`, ...). They are generic libraries. `pkg/log/zap` is a fork of zap (see its README).
-- `services/iam`: the identity service (module `xchat/services/iam`).
+- `services/iam`: the identity service (module `xchat/services/iam`). Its behavior specs are in `services/iam/openspec/specs`, and proposed changes in `services/iam/openspec/changes`. Run `openspec` from `services/iam`. A change of behavior must update the matching spec, or go through an OpenSpec change.
 - `services/internal/shared`: types that several services share (ticket, hub descriptor, device ID/state).
 - `scripts/affected`: the CLI behind `task affected`. It is intentionally not in `go.work`. Run it with `GOWORK=off go -C scripts/affected ...`.
 
@@ -66,7 +66,7 @@ Database access pattern (`pkg/database/sql`):
 - Do not nest `Transaction` or `WithDB` inside a callback. They always start from the root DB.
 - A reader returns `nil, nil` when no row exists.
 
-Authentication: the bearer token is an OIDC access token (Auth0 in production, Keycloak locally). It is verified against the JWKS from `HTTP_SERVER_OIDC_*`. IAM's private claims are in one `ext` object. `ext.user_id` is the Snowflake user ID as a string. `ext.phone_hash` is the HMAC-SHA256 of the phone number, truncated to 128 bits, in base64. The identity provider makes it after the user proves the phone number, and the register handler rejects a token without it with 401. The client does not send the phone number or its hash. IAM stores only this hash, in `users.phone_hash`. The hash is unique (`unique_index_users_on_phone_hash`): when a new user has the hash of another user, register returns `ErrPhoneExists`, and the handler answers 409 `phone_exists`. The column `users.allow_search_phone` (default 0) is for a later search by phone, and no API sets it yet. See `README.md` for the details.
+Authentication: the bearer token is an OIDC access token (Auth0 in production, Keycloak locally). It is verified against the JWKS from `HTTP_SERVER_OIDC_*`. IAM's private claims are in one `ext` object. `ext.user_id` is the Snowflake user ID as a string. `ext.phone_hash` is the HMAC-SHA256 of the phone number, truncated to 128 bits, in base64. The identity provider makes it after the user proves the phone number, and the register handler rejects a token without it with 401. The client does not send the phone number or its hash. IAM stores only this hash, in `users.phone_hash`. The hash is unique (`unique_index_users_on_phone_hash`): when a new user has the hash of another user, register returns `ErrPhoneExists`, and the handler answers 409 `phone_exists`. The column `users.allow_search_phone` (default 0) is for a later search by phone, and no API sets it yet. See `services/iam/openspec/specs/request-authentication/spec.md` for the details.
 
 Pooled buffers: some APIs transfer ownership of a `[]byte` from `pkg/pool/slice` (for example `TicketSigner.Sign`). The caller must clear the buffer and return it to the pool. Handlers return the byte fields of a request (password, keys) with `slicepool.PutZeroed` after use, because they can hold secrets.
 
