@@ -1,7 +1,6 @@
 go 1.26.0
 
 use (
-	./pkg/aws
 	./pkg/bytesconv
 	./pkg/collection
 	./pkg/config
@@ -14,6 +13,7 @@ use (
 	./pkg/log
 	./pkg/pool
 	./pkg/reject
+	./pkg/secret
 	./services/iam
 	./services/internal/shared
 )

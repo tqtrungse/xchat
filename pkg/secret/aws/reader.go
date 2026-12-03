@@ -3,14 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package secret
+package aws
 
 import (
 	"context"
 	"errors"
 	"fmt"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
+	sdkaws "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 )
@@ -42,7 +42,7 @@ func (r *Reader) Read(ctx context.Context, secretID string) (string, error) {
 	}
 
 	output, err := r.client.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{
-		SecretId: aws.String(secretID),
+		SecretId: sdkaws.String(secretID),
 	})
 	if err != nil {
 		return "", fmt.Errorf("failed to get secret %q: %w", secretID, err)

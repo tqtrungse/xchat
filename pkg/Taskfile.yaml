@@ -2,7 +2,6 @@ version: '3'
 
 vars:
   ALL_MODULES:
-    - aws
     - bytesconv
     - collection
     - config
@@ -15,6 +14,7 @@ vars:
     - log
     - pool
     - reject
+    - secret
   # MODULES selects the modules for each task that loops over the modules. It
   # is a space-separated list, for example MODULES="jwt log". The affected task
   # of the root sets it. Default: all modules.
@@ -28,6 +28,7 @@ tasks:
       - mockgen -source=database/sql/port.go -destination=database/sql/mocks/port_mock.go -package=mocks
       - mockgen -source=generator/port.go -destination=generator/mocks/port_mock.go -package=mocks
       - mockgen -source=jwt/port.go -destination=jwt/mocks/port_mock.go -package=mocks
+      - mockgen -source=secret/port.go -destination=secret/mocks/port_mock.go -package=mocks
 
   tidy:
     desc: Run go mod tidy for each pkg module

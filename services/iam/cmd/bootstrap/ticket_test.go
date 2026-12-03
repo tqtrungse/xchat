@@ -11,12 +11,12 @@ import (
 	"encoding/base64"
 	"testing"
 
-	"xchat/services/iam/cmd/bootstrap/mocks"
 	"xchat/services/iam/internal/infrastructure/crypto"
 	"xchat/services/internal/shared/ticket"
 	"xchat/services/internal/shared/ticket/tickettest"
 
 	slicepool "xchat/pkg/pool/slice"
+	secretmocks "xchat/pkg/secret/mocks"
 
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
@@ -98,7 +98,7 @@ func TestLoadTicketSignerSignsWithCurrentKey(t *testing.T) {
 	oldSeed := bytes.Repeat([]byte{0xB4}, ed25519.SeedSize)
 
 	controller := gomock.NewController(t)
-	reader := mocks.NewMockSecretReader(controller)
+	reader := secretmocks.NewMockReader(controller)
 	reader.EXPECT().
 		Read(gomock.Any(), testTicketSigningSecretID).
 		Return(
@@ -163,7 +163,7 @@ func TestLoadTicketSignerFails(t *testing.T) {
 			// A call that the test does not expect fails the test. Thus, the
 			// cases with a config error also check that no read happens.
 			controller := gomock.NewController(t)
-			reader := mocks.NewMockSecretReader(controller)
+			reader := secretmocks.NewMockReader(controller)
 			if test.expectRead {
 				reader.EXPECT().
 					Read(gomock.Any(), testTicketSigningSecretID).

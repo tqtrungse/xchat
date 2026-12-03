@@ -1,4 +1,4 @@
-module xchat/pkg/aws
+module xchat/pkg/secret
 
 go 1.26.0
 
@@ -8,6 +8,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.7
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.51.3
 	github.com/stretchr/testify v1.12.1
+	go.uber.org/mock v0.6.0
 )
 
 require (

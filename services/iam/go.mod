@@ -3,7 +3,6 @@ module xchat/services/iam
 go 1.26.0
 
 require (
-	xchat/pkg/aws v0.0.0
 	xchat/pkg/bytesconv v0.0.0
 	xchat/pkg/collection v0.0.0
 	xchat/pkg/config v0.0.0
@@ -14,11 +13,11 @@ require (
 	xchat/pkg/log v0.0.0
 	xchat/pkg/pool v0.0.0
 	xchat/pkg/reject v0.0.0
+	xchat/pkg/secret v0.0.0
 	xchat/services/internal/shared v0.0.0
 )
 
 replace (
-	xchat/pkg/aws => ../../pkg/aws
 	xchat/pkg/bytesconv => ../../pkg/bytesconv
 	xchat/pkg/collection => ../../pkg/collection
 	xchat/pkg/config => ../../pkg/config
@@ -31,6 +30,7 @@ replace (
 	xchat/pkg/log => ../../pkg/log
 	xchat/pkg/pool => ../../pkg/pool
 	xchat/pkg/reject => ../../pkg/reject
+	xchat/pkg/secret => ../../pkg/secret
 	xchat/services/internal/shared => ../internal/shared
 )
 
@@ -102,7 +102,7 @@ require (
 	github.com/subosito/gotenv v1.6.0 // indirect
 	github.com/twitchyliquid64/golang-asm v0.15.1 // indirect
 	github.com/ugorji/go/codec v1.3.1 // indirect
-	go.mongodb.org/mongo-driver/v2 v2.9.2 // indirect
+	go.mongodb.org/mongo-driver/v2 v2.10.1 // indirect
 	go.uber.org/multierr v1.10.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/arch v0.22.0 // indirect

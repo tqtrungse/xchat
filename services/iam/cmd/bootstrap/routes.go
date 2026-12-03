@@ -24,6 +24,7 @@ import (
 	"xchat/pkg/generator"
 	"xchat/pkg/log"
 	"xchat/pkg/reject"
+	"xchat/pkg/secret"
 )
 
 // buildRoutes connects the dependencies of each use case by hand and gives the
@@ -37,7 +38,7 @@ import (
 func buildRoutes(
 	ctx context.Context,
 	loader config.Loader,
-	secretReader SecretReader,
+	secretReader secret.Reader,
 	logger *log.Logger,
 	rejections *reject.Stats[rejection.Reason],
 ) (routes []iamhttp.Mounter, closeFn func() error, err error) {

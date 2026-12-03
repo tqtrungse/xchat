@@ -15,10 +15,10 @@ import (
 	iamhttp "xchat/services/iam/internal/adapter/http"
 	"xchat/services/iam/internal/adapter/http/rejection"
 
-	awssecret "xchat/pkg/aws/secret"
 	"xchat/pkg/config"
 	"xchat/pkg/log"
 	"xchat/pkg/reject"
+	awssecret "xchat/pkg/secret/aws"
 
 	"go.uber.org/zap"
 )

@@ -10,9 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"xchat/services/iam/cmd/bootstrap/mocks"
-
 	"xchat/pkg/config"
+	secretmocks "xchat/pkg/secret/mocks"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -141,7 +140,7 @@ func TestBuildRoutesFailsBeforeOpeningTheDatabase(t *testing.T) {
 			// A read that the test does not expect fails the test. Thus, the
 			// cases that fail earlier also check that no secret read happens.
 			controller := gomock.NewController(t)
-			reader := mocks.NewMockSecretReader(controller)
+			reader := secretmocks.NewMockReader(controller)
 			if test.expectRead {
 				reader.EXPECT().
 					Read(gomock.Any(), testTicketSigningSecretID).

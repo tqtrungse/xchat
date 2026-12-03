@@ -13,13 +13,20 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"xchat/services/iam/internal/infrastructure/crypto"
 
 	"xchat/pkg/config"
+	"xchat/pkg/secret"
 )
 
-const ticketSigningSecretIDKey = "TICKET_SIGNING_SECRET_ID"
+const (
+	ticketSigningSecretIDKey = "TICKET_SIGNING_SECRET_ID"
+
+	// secretReadTimeout limits the read of the ticket signing secret at start.
+	secretReadTimeout = 10 * time.Second
+)
 
 // loadTicketSigner makes the signer with the seed that TICKET_SIGNING_KEY_ID
 // names. reader reads the key ring from the secret that TICKET_SIGNING_SECRET_ID
@@ -27,29 +34,32 @@ const ticketSigningSecretIDKey = "TICKET_SIGNING_SECRET_ID"
 func loadTicketSigner(
 	ctx context.Context,
 	loader config.Loader,
-	reader SecretReader,
+	reader secret.Reader,
 ) (*crypto.TicketSigner, error) {
 	id := loader.GetUint8("TICKET_SIGNING_KEY_ID")
 	if id == 0 {
 		return nil, errors.New("invalid TICKET_SIGNING_KEY_ID")
 	}
 
-	keysValue, err := readSecret(ctx, loader, reader, ticketSigningSecretIDKey)
+	secretID := strings.TrimSpace(loader.GetString(ticketSigningSecretIDKey))
+	if len(secretID) == 0 {
+		return nil, fmt.Errorf("%s is required", ticketSigningSecretIDKey)
+	}
+
+	keysValue, err := secret.Read(ctx, reader, secretID, secretReadTimeout)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to read the secret in %s: %w", ticketSigningSecretIDKey, err)
 	}
 
 	seedsByVersion, err := parseTicketSigningKeys(keysValue)
 	if err != nil {
 		return nil, err
 	}
+
 	seed, exists := seedsByVersion[id]
 	if !exists {
 		clearTicketSigningKeys(seedsByVersion)
-		return nil, fmt.Errorf(
-			"TICKET_SIGNING_KEY_ID %d is not in the ticket signing key ring",
-			id,
-		)
+		return nil, fmt.Errorf("TICKET_SIGNING_KEY_ID %d is not in the ticket signing key ring", id)
 	}
 
 	signer, err := crypto.NewTicketSigner(id, seed)
@@ -78,7 +88,7 @@ func parseTicketSigningKeys(value string) (map[uint8][]byte, error) {
 		clearTicketSigningKeys(seedsByVersion)
 		return nil, err
 	}
-	for _, entry := range strings.Split(value, ",") {
+	for entry := range strings.SplitSeq(value, ",") {
 		entry = strings.TrimSpace(entry)
 		if len(entry) == 0 {
 			continue
@@ -88,6 +98,7 @@ func parseTicketSigningKeys(value string) (map[uint8][]byte, error) {
 		if !found {
 			return fail(errors.New("ticket signing key ring entry must have the form version:base64"))
 		}
+
 		version, err := strconv.ParseUint(strings.TrimSpace(versionValue), 10, 8)
 		if err != nil || version == 0 {
 			return fail(errors.New("ticket signing key ring has an invalid version"))
