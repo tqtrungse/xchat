@@ -71,7 +71,7 @@ func TestDeviceRegisterValidate(t *testing.T) {
 		},
 		{
 			// user.IsValidUsername has the full list of cases. This case checks
-			// that validateInput calls it.
+			// that verifyInput calls it.
 			name:   "upper case username",
 			userID: 1,
 			prepare: func(req *Request) {
@@ -105,7 +105,7 @@ func TestDeviceRegisterValidate(t *testing.T) {
 		},
 		{
 			// user.IsValidPhoneHash has the length limits. An empty value is
-			// never valid, so this case checks that validateInput calls it.
+			// never valid, so this case checks that verifyInput calls it.
 			name:      "empty phone hash",
 			userID:    1,
 			phoneHash: []byte{},
@@ -125,7 +125,7 @@ func TestDeviceRegisterValidate(t *testing.T) {
 		},
 		{
 			// device.IsValidName has the length limits. An empty value is never
-			// valid, so this case checks that validateInput calls it.
+			// valid, so this case checks that verifyInput calls it.
 			name:   "empty device name",
 			userID: 1,
 			prepare: func(req *Request) {
@@ -170,12 +170,12 @@ func TestDeviceRegisterValidate(t *testing.T) {
 				phoneHash = validPhoneHash()
 			}
 
-			identity := Identity{
+			identity := &Identity{
 				UserID:    test.userID,
 				PhoneHash: phoneHash,
 			}
 			register := Usecase{keyDeriver: keyDeriver}
-			validationErr := register.validateInput(identity, req)
+			validationErr := register.verifyInput(identity, req)
 			if test.wantErr == nil {
 				require.NoError(t, validationErr)
 				return
@@ -276,7 +276,7 @@ const (
 	testPhoneHashLength = 16
 )
 
-// validPhoneHash gives a phone hash that validateInput accepts. It stands for
+// validPhoneHash gives a phone hash that verifyInput accepts. It stands for
 // the phone hash in the claims of the token.
 func validPhoneHash() []byte {
 	return bytes.Repeat([]byte{'h'}, testPhoneHashLength)
@@ -284,8 +284,8 @@ func validPhoneHash() []byte {
 
 // testIdentity gives the identity of the token in the tests: user 1,
 // testExternalID, and validPhoneHash.
-func testIdentity() Identity {
-	return Identity{
+func testIdentity() *Identity {
+	return &Identity{
 		UserID:     1,
 		ExternalID: testExternalID,
 		PhoneHash:  validPhoneHash(),
@@ -304,7 +304,7 @@ func activeStoredUser(req *Request) *user.Info {
 	}
 }
 
-// validRegisterRequest gives a request that validateInput accepts. The device
+// validRegisterRequest gives a request that verifyInput accepts. The device
 // name has the form that a real client sends: the model and the OS name, with
 // upper case letters and spaces.
 func validRegisterRequest(publicKey ed25519.PublicKey) *Request {
@@ -374,7 +374,7 @@ func TestDeviceRegisterValidateUserPassword(t *testing.T) {
 			}
 			req := validRegisterRequest(nil)
 
-			err := register.verifyCredentials(t.Context(), &storedUser, storedUser.PhoneHash, req)
+			err := register.verifyCredentials(t.Context(), &storedUser, req, storedUser.PhoneHash)
 			if test.wantErr == nil {
 				require.NoError(t, err)
 				return
@@ -440,7 +440,7 @@ func TestDeviceRegisterCreateUser(t *testing.T) {
 
 	identity := testIdentity()
 	identity.UserID = 7
-	require.NoError(t, f.register.createUser(t.Context(), identity, []byte("hash"), req))
+	require.NoError(t, f.register.createUser(t.Context(), identity, req, []byte("hash")))
 	require.Len(t, f.users, 1)
 	require.Equal(t, user.ID(7), f.users[0].ID)
 	require.Equal(t, testExternalID, f.users[0].ExternalID)
@@ -452,6 +452,7 @@ type registerFixture struct {
 	register       *Usecase
 	userReader     *registermocks.MockUserReader
 	userWriter     *registermocks.MockUserWriter
+	deviceReader   *registermocks.MockDeviceReader
 	deviceWriter   *registermocks.MockDeviceWriter
 	passwordHasher *registermocks.MockPasswordHasher
 	keyDeriver     *registermocks.MockKeyDeriver
@@ -480,6 +481,7 @@ func newRegisterFixture(t *testing.T, userWriterErr, deviceWriterErr error) *reg
 	f := &registerFixture{
 		userReader:     registermocks.NewMockUserReader(ctrl),
 		userWriter:     registermocks.NewMockUserWriter(ctrl),
+		deviceReader:   registermocks.NewMockDeviceReader(ctrl),
 		deviceWriter:   registermocks.NewMockDeviceWriter(ctrl),
 		passwordHasher: registermocks.NewMockPasswordHasher(ctrl),
 		keyDeriver:     registermocks.NewMockKeyDeriver(ctrl),
@@ -543,16 +545,51 @@ func newRegisterFixture(t *testing.T, userWriterErr, deviceWriterErr error) *reg
 		f.passwordHasher,
 		f.userReader,
 		f.userWriter,
+		f.deviceReader,
 		f.deviceWriter,
 	)
 	return f
 }
 
-func (f *registerFixture) expectRead(locking bool, info *user.Info, err error) {
-	f.userReader.
+// expectRead expects one read of the user. In a transaction, the locking read
+// must come before each non-locking read. Otherwise, InnoDB makes the read view
+// before the lock, and the use case can miss a device that a parallel request
+// added. Thus, the tests order the reads of a transaction with gomock.InOrder.
+func (f *registerFixture) expectRead(locking bool, info *user.Info, err error) *gomock.Call {
+	return f.userReader.
 		EXPECT().
 		Get(gomock.Any(), gomock.Any(), locking).
 		Return(info, err)
+}
+
+// expectDeviceRead expects one read of the device with the identity public key
+// of req. A test without this expectation fails if the use case reads the
+// device.
+func (f *registerFixture) expectDeviceRead(req *Request, info *device.Info, err error) *gomock.Call {
+	return f.deviceReader.
+		EXPECT().
+		GetByIdentityPub(gomock.Any(), req.DeviceIdentityPub).
+		Return(info, err)
+}
+
+// expectCount expects one count of the devices of the user of testIdentity. A
+// test without this expectation fails if the use case counts the devices.
+func (f *registerFixture) expectCount(numDevices uint8, err error) *gomock.Call {
+	return f.userReader.
+		EXPECT().
+		CountDevices(gomock.Any(), testIdentity().UserID).
+		Return(numDevices, err)
+}
+
+// expectNewDeviceReads expects the reads of the transaction for a device that
+// does not exist: the locking read of the user, the read of the device, and the
+// count of the devices, in this order.
+func (f *registerFixture) expectNewDeviceReads(locked *user.Info, req *Request, numDevices uint8, countErr error) {
+	gomock.InOrder(
+		f.expectRead(true, locked, nil),
+		f.expectDeviceRead(req, nil, nil),
+		f.expectCount(numDevices, countErr),
+	)
 }
 
 func TestDeviceRegisterRegisterLocksExistingUser(t *testing.T) {
@@ -561,30 +598,40 @@ func TestDeviceRegisterRegisterLocksExistingUser(t *testing.T) {
 
 	req := validRegisterRequest(publicKey)
 	activeUser := activeStoredUser(req)
+	otherPasswordHash := *activeUser
+	otherPasswordHash.PasswordHash = []byte("other hash")
+	otherUsername := *activeUser
+	otherUsername.Username = "other"
+	otherPhoneHash := *activeUser
+	otherPhoneHash.PhoneHash = bytes.Repeat([]byte{'x'}, testPhoneHashLength)
 
 	for _, test := range []struct {
-		name           string
-		locked         *user.Info
+		name   string
+		locked *user.Info
+		// readsDevice is true if the use case reads the device and counts the
+		// devices after the locking read. The checks of the user come before
+		// these reads.
+		readsDevice bool
+		// numDevices is the result of the count. The device limit is 5.
+		numDevices     uint8
 		wantErr        error
 		wantDeviceSize int
 	}{
 		{
 			name:           "user is under the limit",
 			locked:         activeUser,
+			readsDevice:    true,
+			numDevices:     4,
 			wantDeviceSize: 1,
 		},
 		{
 			// The first read does not see the device that a parallel request
-			// added. The locking read sees it.
-			name: "locking read reaches the device limit",
-			locked: &user.Info{
-				ID:         1,
-				Username:   req.Username,
-				PhoneHash:  validPhoneHash(),
-				State:      user.StateActive,
-				NumDevices: 5,
-			},
-			wantErr: ErrUserReachMaxDevices,
+			// added. The count after the locking read sees it.
+			name:        "locking read reaches the device limit",
+			locked:      activeUser,
+			readsDevice: true,
+			numDevices:  5,
+			wantErr:     ErrUserReachMaxDevices,
 		},
 		{
 			name: "locking read finds a locked user",
@@ -601,11 +648,32 @@ func TestDeviceRegisterRegisterLocksExistingUser(t *testing.T) {
 			locked:  nil,
 			wantErr: ErrBusy,
 		},
+		{
+			// The credentials changed after the verification. A new try
+			// verifies the new credentials.
+			name:    "password hash changes before the locking read",
+			locked:  &otherPasswordHash,
+			wantErr: ErrBusy,
+		},
+		{
+			name:    "username changes before the locking read",
+			locked:  &otherUsername,
+			wantErr: ErrBusy,
+		},
+		{
+			name:    "phone hash changes before the locking read",
+			locked:  &otherPhoneHash,
+			wantErr: ErrBusy,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newRegisterFixture(t, nil, nil)
 			f.expectRead(false, activeUser, nil)
-			f.expectRead(true, test.locked, nil)
+			if test.readsDevice {
+				f.expectNewDeviceReads(test.locked, req, test.numDevices, nil)
+			} else {
+				f.expectRead(true, test.locked, nil)
+			}
 			f.passwordHasher.
 				EXPECT().
 				Verify(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -620,6 +688,110 @@ func TestDeviceRegisterRegisterLocksExistingUser(t *testing.T) {
 			}
 			require.NoError(t, regErr)
 			require.Equal(t, device.ID(42).String(), resp.DeviceID)
+		})
+	}
+}
+
+// TestDeviceRegisterRegisterExistingDevice checks the read of the device with
+// the identity public key of the request. An active device of the same user
+// with the same peer public key gives its ID and no new device. Any other
+// device with the key is a conflict. The device check comes before the device
+// limit. Thus, the use case does not count the devices when it finds a device.
+// The tests do not expect a count, so a count fails the test.
+func TestDeviceRegisterRegisterExistingDevice(t *testing.T) {
+	publicKey, _, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+
+	req := validRegisterRequest(publicKey)
+	activeUser := activeStoredUser(req)
+	cause := errors.New("driver: connection reset")
+	otherPeerPub := bytes.Repeat([]byte{0x7f}, len(req.DevicePeerPub))
+
+	storedDevice := func(state device.State) *device.Info {
+		return &device.Info{
+			ID:          device.ID(99),
+			UserID:      user.ID(1),
+			State:       state,
+			IdentityPub: req.DeviceIdentityPub,
+			PeerPub:     req.DevicePeerPub,
+		}
+	}
+	otherUserDevice := storedDevice(device.StateActive)
+	otherUserDevice.UserID = user.ID(2)
+	otherPeerDevice := storedDevice(device.StateActive)
+	otherPeerDevice.PeerPub = otherPeerPub
+
+	for _, test := range []struct {
+		name         string
+		storedDevice *device.Info
+		readErr      error
+		commitErr    error
+		wantErr      error
+		wantDeviceID device.ID
+	}{
+		{
+			name:         "active device gives its ID",
+			storedDevice: storedDevice(device.StateActive),
+			wantDeviceID: device.ID(99),
+		},
+		{
+			name:         "locked device",
+			storedDevice: storedDevice(device.StateLocked),
+			wantErr:      ErrDeviceExists,
+		},
+		{
+			// The public keys are not secret. The ID of the device of another
+			// user must not go to the client.
+			name:         "active device of another user",
+			storedDevice: otherUserDevice,
+			wantErr:      ErrDeviceExists,
+		},
+		{
+			name:         "active device with a different peer public key",
+			storedDevice: otherPeerDevice,
+			wantErr:      ErrDeviceExists,
+		},
+		{
+			name:    "device read has a lock conflict",
+			readErr: fmt.Errorf("%w: mysql error 1205", sql.ErrLockConflict),
+			wantErr: ErrBusy,
+		},
+		{
+			name:    "device read fails",
+			readErr: cause,
+			wantErr: ErrInternal,
+		},
+		{
+			// The client must not get the ID if the transaction fails.
+			name:         "commit fails after the device is found",
+			storedDevice: storedDevice(device.StateActive),
+			commitErr:    cause,
+			wantErr:      ErrInternal,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newRegisterFixture(t, nil, nil)
+			f.commitErr = test.commitErr
+			f.expectRead(false, activeUser, nil)
+			f.passwordHasher.
+				EXPECT().
+				Verify(gomock.Any(), req.Password, activeUser.PasswordHash).
+				Return(nil)
+			gomock.InOrder(
+				f.expectRead(true, activeUser, nil),
+				f.expectDeviceRead(req, test.storedDevice, test.readErr),
+			)
+
+			resp, regErr := f.register.Register(t.Context(), testIdentity(), req)
+			require.Empty(t, f.devices, "no device must be written")
+			if test.wantErr != nil {
+				require.ErrorIs(t, regErr, test.wantErr)
+				require.NotErrorIs(t, regErr, cause, "the cause must not reach the client")
+				require.Nil(t, resp)
+				return
+			}
+			require.NoError(t, regErr)
+			require.Equal(t, test.wantDeviceID.String(), resp.DeviceID)
 		})
 	}
 }
@@ -698,6 +870,7 @@ func TestDeviceRegisterRegisterReadError(t *testing.T) {
 		name       string
 		firstErr   error
 		lockingErr error
+		countErr   error
 		wantErr    error
 	}{
 		{
@@ -720,6 +893,16 @@ func TestDeviceRegisterRegisterReadError(t *testing.T) {
 			lockingErr: cause,
 			wantErr:    ErrInternal,
 		},
+		{
+			name:     "count has a lock conflict",
+			countErr: lockConflict,
+			wantErr:  ErrBusy,
+		},
+		{
+			name:     "count fails",
+			countErr: cause,
+			wantErr:  ErrInternal,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newRegisterFixture(t, nil, nil)
@@ -731,7 +914,11 @@ func TestDeviceRegisterRegisterReadError(t *testing.T) {
 					EXPECT().
 					Verify(gomock.Any(), gomock.Any(), gomock.Any()).
 					Return(nil)
-				f.expectRead(true, nil, test.lockingErr)
+				if test.countErr != nil {
+					f.expectNewDeviceReads(activeUser, req, 0, test.countErr)
+				} else {
+					f.expectRead(true, nil, test.lockingErr)
+				}
 			}
 
 			resp, regErr := f.register.Register(t.Context(), testIdentity(), req)
@@ -775,7 +962,7 @@ func TestDeviceRegisterRegisterDeviceError(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			f := newRegisterFixture(t, nil, test.deviceErr)
 			f.expectRead(false, activeUser, nil)
-			f.expectRead(true, activeUser, nil)
+			f.expectNewDeviceReads(activeUser, req, 0, nil)
 			f.passwordHasher.
 				EXPECT().
 				Verify(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -977,7 +1164,7 @@ func TestDeviceRegisterRegisterDeadline(t *testing.T) {
 					EXPECT().
 					Verify(gomock.Any(), req.Password, activeUser.PasswordHash).
 					Return(nil)
-				f.expectRead(true, activeUser, nil)
+				f.expectNewDeviceReads(activeUser, req, 0, nil)
 			default:
 				f.expectRead(false, nil, nil)
 				f.passwordHasher.

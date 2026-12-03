@@ -101,6 +101,7 @@ func buildRoutes(
 		&passwordHasher,
 		&userReader,
 		&userWriter,
+		&deviceReader,
 		&deviceWriter,
 	)
 	registerDeviceHandler := route.NewRegisterDeviceHandler(

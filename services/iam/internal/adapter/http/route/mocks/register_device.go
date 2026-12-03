@@ -42,7 +42,7 @@ func (m *MockDeviceRegisterer) EXPECT() *MockDeviceRegistererMockRecorder {
 }
 
 // Register mocks base method.
-func (m *MockDeviceRegisterer) Register(ctx context.Context, identity register.Identity, req *register.Request) (*register.Response, error) {
+func (m *MockDeviceRegisterer) Register(ctx context.Context, identity *register.Identity, req *register.Request) (*register.Response, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Register", ctx, identity, req)
 	ret0, _ := ret[0].(*register.Response)

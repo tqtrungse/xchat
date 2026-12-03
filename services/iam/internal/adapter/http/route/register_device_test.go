@@ -214,10 +214,10 @@ func (f *registerDeviceFixture) expectRegister(
 		EXPECT().
 		Register(
 			gomock.Not(gomock.Nil()),
-			testIdentity,
+			&testIdentity,
 			gomock.Any(),
 		).
-		DoAndReturn(func(_ context.Context, _ register.Identity, req *register.Request) (*register.Response, error) {
+		DoAndReturn(func(_ context.Context, _ *register.Identity, req *register.Request) (*register.Response, error) {
 			if check != nil {
 				check(req)
 			}
@@ -630,10 +630,10 @@ func TestRegisterDeviceUsecaseDeadline(t *testing.T) {
 				EXPECT().
 				Register(
 					gomock.Any(),
-					testIdentity,
+					&testIdentity,
 					gomock.Any(),
 				).
-				DoAndReturn(func(ctx context.Context, _ register.Identity, _ *register.Request) (*register.Response, error) {
+				DoAndReturn(func(ctx context.Context, _ *register.Identity, _ *register.Request) (*register.Response, error) {
 					usecaseCtx = ctx
 					deadline, hasDeadline := ctx.Deadline()
 					require.Equal(t, test.wantDeadline, hasDeadline)

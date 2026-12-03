@@ -27,7 +27,7 @@ import (
 
 // Usecase registers a device for a user. It creates the user if the user
 // does not exist. For an existing user, it checks the credentials, the state,
-// and the number of devices before it adds the device.
+// the existing devices, and the number of devices before it adds the device.
 type Usecase struct {
 	db             sql.DB
 	logger         *log.Logger
@@ -36,6 +36,7 @@ type Usecase struct {
 	passwordHasher PasswordHasher
 	userReader     UserReader
 	userWriter     UserWriter
+	deviceReader   DeviceReader
 	deviceWriter   DeviceWriter
 }
 
@@ -48,6 +49,7 @@ func New(
 	passwordHasher PasswordHasher,
 	userReader UserReader,
 	userWriter UserWriter,
+	deviceReader DeviceReader,
 	deviceWriter DeviceWriter,
 ) *Usecase {
 	return &Usecase{
@@ -58,6 +60,7 @@ func New(
 		passwordHasher: passwordHasher,
 		userReader:     userReader,
 		userWriter:     userWriter,
+		deviceReader:   deviceReader,
 		deviceWriter:   deviceWriter,
 	}
 }
@@ -66,6 +69,10 @@ func New(
 // before the transaction. Then it runs the writes and the locking check in one
 // transaction.
 //
+// If the user has an active device with the same identity public key and peer
+// public key, Register returns the ID of that device and adds no device. Thus,
+// a client can send the request again after a lost response.
+//
 // Register returns ErrRequestInvalid if the input or the credentials are not
 // valid. It returns ErrUserLocked, ErrUserReachMaxDevices, ErrUserExists,
 // ErrPhoneExists, or ErrDeviceExists if the data does not permit the request.
@@ -73,10 +80,15 @@ func New(
 // other failure.
 func (u *Usecase) Register(
 	ctx context.Context,
-	identity Identity,
+	identity *Identity,
 	req *Request,
 ) (*Response, error) {
-	err := u.validateInput(identity, req)
+	err := u.verifyInput(identity, req)
+	if err != nil {
+		return nil, err
+	}
+
+	storedUser, err := u.getUser(ctx, identity)
 	if err != nil {
 		return nil, err
 	}
@@ -86,55 +98,28 @@ func (u *Usecase) Register(
 		return nil, err
 	}
 
-	var (
-		storedUser   *user.Info
-		passwordHash []byte
-	)
-
-	err = u.db.WithDB(ctx, sql.TxSourcePrimary, func(dbCtx context.Context) error {
-		storedUser, err = u.userReader.Get(dbCtx, identity.UserID, false)
-		return err
-	})
-	if err != nil {
-		return nil, u.mapDatabaseError(ctx, "failed to read user", err)
+	if storedUser == nil {
+		if err = u.createUserAndDevice(ctx, identity, req, deviceID); err != nil {
+			return nil, err
+		}
+		return &Response{DeviceID: deviceID.String()}, nil
 	}
 
-	if storedUser == nil {
-		if passwordHash, err = u.passwordHasher.Hash(ctx, req.Password); err != nil {
-			return nil, u.mapPasswordError(err)
-		}
-	} else if err = u.verifyCredentials(ctx, storedUser, identity.PhoneHash, req); err != nil {
+	existingID, err := u.checkAndCreateDevice(ctx, identity, req, storedUser, deviceID)
+	if err != nil {
 		return nil, err
 	}
-
-	// The callback returns only errors of this use case. Transaction can also
-	// return an error of the database, for example if it cannot begin or commit
-	// the transaction. mappedErr keeps the error of the callback, so that the
-	// two kinds stay separate.
-	var mappedErr error
-	err = u.db.Transaction(ctx, sql.TxSourcePrimary, func(dbCtx context.Context) error {
-		if storedUser == nil {
-			mappedErr = u.createUser(dbCtx, identity, passwordHash, req)
-		} else {
-			mappedErr = u.lockAndCheck(dbCtx, identity.UserID, storedUser)
-		}
-		if mappedErr != nil {
-			return mappedErr
-		}
-		mappedErr = u.createDevice(dbCtx, identity.UserID, deviceID, req)
-		return mappedErr
-	})
-	if mappedErr != nil {
-		return nil, mappedErr
-	}
-	if err != nil {
-		return nil, u.mapDatabaseError(ctx, "failed to run the register transaction", err)
+	if existingID != 0 {
+		deviceID = existingID
 	}
 	return &Response{DeviceID: deviceID.String()}, nil
 }
 
-func (u *Usecase) validateInput(identity Identity, req *Request) error {
-	if req == nil {
+func (u *Usecase) verifyInput(
+	identity *Identity,
+	req *Request,
+) error {
+	if identity == nil || req == nil {
 		return ErrRequestInvalid
 	}
 	// The client sends the SHA-256 digest of the password, not the password.
@@ -161,6 +146,31 @@ func (u *Usecase) validateInput(identity Identity, req *Request) error {
 	return nil
 }
 
+func (u *Usecase) verifyCredentials(
+	ctx context.Context,
+	storedUser *user.Info,
+	req *Request,
+	phoneHash []byte,
+) error {
+	// The password check always runs, even if the username or the phone is
+	// wrong. Therefore, the response time does not show the cause.
+	err := u.passwordHasher.Verify(ctx, req.Password, storedUser.PasswordHash)
+	usernameMatch := subtle.ConstantTimeCompare(
+		bytesconv.StringToBytes(req.Username),
+		bytesconv.StringToBytes(storedUser.Username),
+	)
+	phoneHashMatch := subtle.ConstantTimeCompare(phoneHash, storedUser.PhoneHash)
+	identityOK := usernameMatch&phoneHashMatch == 1
+
+	if err != nil {
+		return u.mapPasswordError(err)
+	}
+	if !identityOK {
+		return ErrRequestInvalid
+	}
+	return nil
+}
+
 func (u *Usecase) generateDeviceID() (device.ID, error) {
 	id, err := u.intGenerator.Next()
 	if err != nil || id == 0 {
@@ -170,11 +180,28 @@ func (u *Usecase) generateDeviceID() (device.ID, error) {
 	return device.ID(id), nil
 }
 
+func (u *Usecase) getUser(
+	ctx context.Context,
+	identity *Identity,
+) (*user.Info, error) {
+	var storedUser *user.Info
+	var err error
+
+	err = u.db.WithDB(ctx, sql.TxSourcePrimary, func(dbCtx context.Context) error {
+		storedUser, err = u.userReader.Get(dbCtx, identity.UserID, false)
+		return err
+	})
+	if err != nil {
+		return nil, u.mapDatabaseError(ctx, "failed to read user", err)
+	}
+	return storedUser, nil
+}
+
 func (u *Usecase) createUser(
 	dbCtx context.Context,
-	identity Identity,
-	passwordHash []byte,
+	identity *Identity,
 	req *Request,
+	passwordHash []byte,
 ) error {
 	err := u.userWriter.Create(dbCtx, user.Info{
 		ID:           identity.UserID,
@@ -229,65 +256,152 @@ func (u *Usecase) createDevice(
 	return u.mapDatabaseError(dbCtx, "failed to register device", err)
 }
 
-func (u *Usecase) verifyCredentials(
+func (u *Usecase) createUserAndDevice(
 	ctx context.Context,
-	storedUser *user.Info,
-	phoneHash []byte,
+	identity *Identity,
 	req *Request,
+	deviceID device.ID,
 ) error {
-	// The password check always runs, even if the username or the phone is
-	// wrong. Therefore, the response time does not show the cause.
-	err := u.passwordHasher.Verify(ctx, req.Password, storedUser.PasswordHash)
-	usernameMatch := subtle.ConstantTimeCompare(
-		bytesconv.StringToBytes(req.Username),
-		bytesconv.StringToBytes(storedUser.Username),
-	)
-	phoneHashMatch := subtle.ConstantTimeCompare(phoneHash, storedUser.PhoneHash)
-	identityOK := usernameMatch&phoneHashMatch == 1
-
+	passwordHash, err := u.passwordHasher.Hash(ctx, req.Password)
 	if err != nil {
 		return u.mapPasswordError(err)
 	}
-	if !identityOK {
-		return ErrRequestInvalid
+
+	return u.runTransaction(ctx, func(dbCtx context.Context) error {
+		err = u.createUser(dbCtx, identity, req, passwordHash)
+		if err != nil {
+			return err
+		}
+		return u.createDevice(dbCtx, identity.UserID, deviceID, req)
+	})
+}
+
+func (u *Usecase) checkAndCreateDevice(
+	ctx context.Context,
+	identity *Identity,
+	req *Request,
+	storedUser *user.Info,
+	deviceID device.ID,
+) (device.ID, error) {
+	err := u.verifyCredentials(ctx, storedUser, req, identity.PhoneHash)
+	if err != nil {
+		return 0, err
+	}
+
+	var existingDeviceID device.ID
+	err = u.runTransaction(ctx, func(dbCtx context.Context) error {
+		existingDeviceID, err = u.lockAndCheck(dbCtx, identity.UserID, storedUser, req)
+		if err != nil || existingDeviceID != 0 {
+			return err
+		}
+		return u.createDevice(dbCtx, identity.UserID, deviceID, req)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return existingDeviceID, nil
+}
+
+// runTransaction runs fn in one transaction. fn must return only errors of
+// this use case. Transaction can also return an error of the database, for
+// example if it cannot begin or commit the transaction. mappedErr keeps the
+// error of fn, so that the two kinds stay separate. runTransaction converts
+// only the error of the database.
+func (u *Usecase) runTransaction(
+	ctx context.Context,
+	fn func(dbCtx context.Context) error,
+) error {
+	var mappedErr error
+	err := u.db.Transaction(ctx, sql.TxSourcePrimary, func(dbCtx context.Context) error {
+		mappedErr = fn(dbCtx)
+		return mappedErr
+	})
+	if mappedErr != nil {
+		return mappedErr
+	}
+	if err != nil {
+		return u.mapDatabaseError(ctx, "failed to run the register transaction", err)
 	}
 	return nil
 }
 
+// lockAndCheck locks the user row and checks that the user can add the device
+// of req. It returns the ID of the device if the user already has it as an
+// active device. Then the caller must not add the device.
 func (u *Usecase) lockAndCheck(
 	dbCtx context.Context,
 	userID user.ID,
-	verified *user.Info,
-) error {
+	storedUser *user.Info,
+	req *Request,
+) (device.ID, error) {
 	locked, err := u.userReader.Get(dbCtx, userID, true)
 	if err != nil {
-		return u.mapDatabaseError(dbCtx, "failed to read user", err)
+		return 0, u.mapDatabaseError(dbCtx, "failed to read user", err)
 	}
 	if locked == nil {
-		return ErrBusy
+		return 0, ErrBusy
 	}
 
 	// The credentials changed after the verification. Therefore, the result of
 	// the verification is not valid.
-	if !bytes.Equal(locked.PasswordHash, verified.PasswordHash) ||
-		locked.Username != verified.Username ||
-		!bytes.Equal(locked.PhoneHash, verified.PhoneHash) {
-		return ErrBusy
+	if locked.Username != storedUser.Username ||
+		!bytes.Equal(locked.PasswordHash, storedUser.PasswordHash) ||
+		!bytes.Equal(locked.PhoneHash, storedUser.PhoneHash) {
+		return 0, ErrBusy
 	}
 	if locked.State == user.StateLocked {
-		return ErrUserLocked
+		return 0, ErrUserLocked
 	}
-	if locked.ReachMaxDevices() {
-		return ErrUserReachMaxDevices
+
+	// InnoDB REPEATABLE READ makes the read view at the first non-locking read
+	// of the transaction. This read is that read, and it runs after the locking
+	// read of the user. Each request adds a device of the user only while it
+	// holds the user lock. Thus, this read and the count below see each device
+	// that such a request added. Do not add a non-locking read before the
+	// locking read. Such a read makes an older read view. The count can then
+	// miss a new device, and the user can then exceed the device limit.
+	//
+	// A device of another user can appear after this read. Then the unique
+	// index rejects the insert, and createDevice returns ErrDeviceExists.
+	storedDevice, err := u.deviceReader.GetByIdentityPub(dbCtx, req.DeviceIdentityPub)
+	if err != nil {
+		return 0, u.mapDatabaseError(dbCtx, "failed to read device", err)
 	}
-	return nil
+	if storedDevice != nil {
+		// A request that the client sent again finds the device of the first
+		// request. The device check comes before the device limit, so that
+		// the user with the maximum number of devices also gets the ID.
+		if storedDevice.UserID == userID &&
+			bytes.Equal(storedDevice.PeerPub, req.DevicePeerPub) &&
+			storedDevice.State == device.StateActive {
+			return storedDevice.ID, nil
+		}
+		// The public keys are not secret, and the request does not prove the
+		// possession of the private key. Thus, the ID of a device of another
+		// user must not go to the client.
+		return 0, ErrDeviceExists
+	}
+
+	// The count uses the read view of the device read above.
+	numDevices, err := u.userReader.CountDevices(dbCtx, userID)
+	if err != nil {
+		return 0, u.mapDatabaseError(dbCtx, "failed to count devices in user", err)
+	}
+	if user.ReachMaxDevices(numDevices) {
+		return 0, ErrUserReachMaxDevices
+	}
+	return 0, nil
 }
 
 // mapDatabaseError converts an error of the database to an error of this use
 // case. A lock conflict, for example a deadlock at commit, is temporary. The
 // client can try again. mapUnknownError converts any other error. message is
 // the log message for a server error.
-func (u *Usecase) mapDatabaseError(ctx context.Context, message string, err error) error {
+func (u *Usecase) mapDatabaseError(
+	ctx context.Context,
+	message string,
+	err error,
+) error {
 	if sql.IsLockConflict(err) {
 		return ErrBusy
 	}
@@ -299,7 +413,11 @@ func (u *Usecase) mapDatabaseError(ctx context.Context, message string, err erro
 // and the client can try again. mapUnknownError does not log this case,
 // because the access log records each response status. Any other error is a
 // server error. mapUnknownError logs it and hides the cause from the client.
-func (u *Usecase) mapUnknownError(ctx context.Context, message string, err error) error {
+func (u *Usecase) mapUnknownError(
+	ctx context.Context,
+	message string,
+	err error,
+) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return ErrBusy
 	}
@@ -309,6 +427,7 @@ func (u *Usecase) mapUnknownError(ctx context.Context, message string, err error
 	} else {
 		u.logger.Error(message, zap.Error(err))
 	}
+
 	return ErrInternal
 }
 
@@ -322,8 +441,10 @@ func (u *Usecase) mapPasswordError(err error) error {
 	case errors.Is(err, ErrPasswordMismatch),
 		errors.Is(err, ErrPasswordTooLong):
 		return ErrRequestInvalid
+
 	case errors.Is(err, ErrPasswordHasherBusy):
 		return ErrBusy
+
 	default:
 		u.logger.Error("failed to hash or verify password", zap.Error(err))
 		return ErrInternal

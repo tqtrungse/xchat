@@ -133,6 +133,21 @@ func (m *MockUserReader) EXPECT() *MockUserReaderMockRecorder {
 	return m.recorder
 }
 
+// CountDevices mocks base method.
+func (m *MockUserReader) CountDevices(dbCtx context.Context, userID user.ID) (uint8, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountDevices", dbCtx, userID)
+	ret0, _ := ret[0].(uint8)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountDevices indicates an expected call of CountDevices.
+func (mr *MockUserReaderMockRecorder) CountDevices(dbCtx, userID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountDevices", reflect.TypeOf((*MockUserReader)(nil).CountDevices), dbCtx, userID)
+}
+
 // Get mocks base method.
 func (m *MockUserReader) Get(dbCtx context.Context, userID user.ID, locking bool) (*user.Info, error) {
 	m.ctrl.T.Helper()
@@ -184,6 +199,45 @@ func (m *MockUserWriter) Create(dbCtx context.Context, arg1 user.Info) error {
 func (mr *MockUserWriterMockRecorder) Create(dbCtx, arg1 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Create", reflect.TypeOf((*MockUserWriter)(nil).Create), dbCtx, arg1)
+}
+
+// MockDeviceReader is a mock of DeviceReader interface.
+type MockDeviceReader struct {
+	ctrl     *gomock.Controller
+	recorder *MockDeviceReaderMockRecorder
+	isgomock struct{}
+}
+
+// MockDeviceReaderMockRecorder is the mock recorder for MockDeviceReader.
+type MockDeviceReaderMockRecorder struct {
+	mock *MockDeviceReader
+}
+
+// NewMockDeviceReader creates a new mock instance.
+func NewMockDeviceReader(ctrl *gomock.Controller) *MockDeviceReader {
+	mock := &MockDeviceReader{ctrl: ctrl}
+	mock.recorder = &MockDeviceReaderMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockDeviceReader) EXPECT() *MockDeviceReaderMockRecorder {
+	return m.recorder
+}
+
+// GetByIdentityPub mocks base method.
+func (m *MockDeviceReader) GetByIdentityPub(dbCtx context.Context, identityPub []byte) (*device.Info, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetByIdentityPub", dbCtx, identityPub)
+	ret0, _ := ret[0].(*device.Info)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetByIdentityPub indicates an expected call of GetByIdentityPub.
+func (mr *MockDeviceReaderMockRecorder) GetByIdentityPub(dbCtx, identityPub any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetByIdentityPub", reflect.TypeOf((*MockDeviceReader)(nil).GetByIdentityPub), dbCtx, identityPub)
 }
 
 // MockDeviceWriter is a mock of DeviceWriter interface.

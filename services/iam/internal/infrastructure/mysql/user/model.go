@@ -14,9 +14,9 @@ import (
 type User struct {
 	ID               user.ID `gorm:"primaryKey;autoIncrement:false"`
 	ExternalID       string  `gorm:"<-:create"`
-	Username         string  `gorm:"<-:create"`
+	Username         string
 	PasswordHash     []byte
-	PhoneHash        []byte `gorm:"<-:create"`
+	PhoneHash        []byte
 	State            user.State
 	AllowSearchPhone bool
 	CreatedAt        time.Time `gorm:"->"`

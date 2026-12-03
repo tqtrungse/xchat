@@ -27,7 +27,7 @@ func NewReader() Reader {
 
 // GetMeta reads the user ID of the owner, the state, and the identity public
 // key of the device. It returns nil if the device does not exist or is
-// deleted. The soft delete of model.Device adds the deleted_at condition.
+// deleted. The soft delete of Device adds the deleted_at condition.
 func (r *Reader) GetMeta(dbCtx context.Context, deviceID device.ID) (*issueticket.DeviceMeta, error) {
 	db, err := sql.ExtractDB(dbCtx)
 	if err != nil {
@@ -68,5 +68,42 @@ func (r *Reader) GetMeta(dbCtx context.Context, deviceID device.ID) (*issueticke
 		UserState:   deviceRecord.UserState,
 		State:       deviceRecord.State,
 		IdentityPub: deviceRecord.IdentityPub,
+	}, nil
+}
+
+// GetByIdentityPub reads the device that has identityPub. The device can
+// belong to any user. It returns nil if the device does not exist or is
+// deleted. The soft delete of Device adds the deleted_at condition.
+//
+// The query uses unique_index_devices_on_identity_pub. The index permits only
+// one device that is not deleted for each identity public key.
+func (r *Reader) GetByIdentityPub(dbCtx context.Context, identityPub []byte) (*device.Info, error) {
+	db, err := sql.ExtractDB(dbCtx)
+	if err != nil {
+		return nil, err
+	}
+
+	var deviceRecord Device
+	err = db.(*gorm.DB).
+		Where("identity_pub = ?", identityPub).
+		Take(&deviceRecord).
+		Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+
+	return &device.Info{
+		ID:          deviceRecord.ID,
+		UserID:      deviceRecord.UserID,
+		Name:        deviceRecord.Name,
+		State:       deviceRecord.State,
+		PeerPub:     deviceRecord.PeerPub,
+		IdentityPub: deviceRecord.IdentityPub,
+		CreatedAt:   deviceRecord.CreatedAt,
+		UpdatedAt:   deviceRecord.UpdatedAt,
+		SeenAt:      deviceRecord.SeenAt,
 	}, nil
 }

@@ -73,12 +73,6 @@ func Test_UserReader_Get(t *testing.T) {
 		"updated_at",
 	}
 
-	// The reader counts the devices of the user in a second query.
-	countQuery := fmt.Sprintf("^%s$", regexp.QuoteMeta(
-		"SELECT count(*) FROM `devices` WHERE user_id = ? AND `devices`.`deleted_at` IS NULL",
-	))
-	countColumns := []string{"count(*)"}
-
 	testCases := map[string]testcase{
 		"Success (found + without locking)": {
 			prepare: func(f *fields) {
@@ -101,14 +95,6 @@ func Test_UserReader_Get(t *testing.T) {
 							updatedAt,
 						),
 					)
-				f.sqlMock.
-					ExpectQuery(countQuery).
-					WithArgs(
-						user.ID(11),
-					).
-					WillReturnRows(
-						sqlmock.NewRows(countColumns).AddRow(int64(3)),
-					)
 			},
 			args: Args{
 				userID:  user.ID(11),
@@ -122,7 +108,6 @@ func Test_UserReader_Get(t *testing.T) {
 				PhoneHash:        phoneHash,
 				State:            user.StateActive,
 				AllowSearchPhone: true,
-				NumDevices:       3,
 				CreatedAt:        createdAt,
 				UpdatedAt:        updatedAt,
 			},
@@ -149,14 +134,6 @@ func Test_UserReader_Get(t *testing.T) {
 							updatedAt,
 						),
 					)
-				f.sqlMock.
-					ExpectQuery(countQuery).
-					WithArgs(
-						user.ID(11),
-					).
-					WillReturnRows(
-						sqlmock.NewRows(countColumns).AddRow(int64(3)),
-					)
 			},
 			args: Args{
 				userID:  user.ID(11),
@@ -170,7 +147,6 @@ func Test_UserReader_Get(t *testing.T) {
 				PhoneHash:        phoneHash,
 				State:            user.StateActive,
 				AllowSearchPhone: true,
-				NumDevices:       3,
 				CreatedAt:        createdAt,
 				UpdatedAt:        updatedAt,
 			},
@@ -206,125 +182,6 @@ func Test_UserReader_Get(t *testing.T) {
 			args: Args{
 				userID:  user.ID(11),
 				locking: false,
-			},
-			expected: nil,
-			wantErr:  true,
-		},
-		"Error (device count)": {
-			prepare: func(f *fields) {
-				f.sqlMock.
-					ExpectQuery(query).
-					WithArgs(
-						user.ID(11),
-						1,
-					).
-					WillReturnRows(
-						sqlmock.NewRows(columns).AddRow(
-							user.ID(11),
-							"sms|123456789",
-							"username",
-							passwordHash,
-							phoneHash,
-							user.StateActive,
-							true,
-							createdAt,
-							updatedAt,
-						),
-					)
-				f.sqlMock.
-					ExpectQuery(countQuery).
-					WithArgs(
-						user.ID(11),
-					).
-					WillReturnError(errors.New("expected error"))
-			},
-			args: Args{
-				userID:  user.ID(11),
-				locking: false,
-			},
-			expected: nil,
-			wantErr:  true,
-		},
-		"Success (device count above uint8)": {
-			prepare: func(f *fields) {
-				f.sqlMock.
-					ExpectQuery(query).
-					WithArgs(
-						user.ID(11),
-						1,
-					).
-					WillReturnRows(
-						sqlmock.NewRows(columns).AddRow(
-							user.ID(11),
-							"sms|123456789",
-							"username",
-							passwordHash,
-							phoneHash,
-							user.StateActive,
-							true,
-							createdAt,
-							updatedAt,
-						),
-					)
-				f.sqlMock.
-					ExpectQuery(countQuery).
-					WithArgs(
-						user.ID(11),
-					).
-					WillReturnRows(
-						sqlmock.NewRows(countColumns).AddRow(int64(256)),
-					)
-			},
-			args: Args{
-				userID:  user.ID(11),
-				locking: false,
-			},
-			expected: &user.Info{
-				ID:               user.ID(11),
-				ExternalID:       "sms|123456789",
-				Username:         "username",
-				PasswordHash:     passwordHash,
-				PhoneHash:        phoneHash,
-				State:            user.StateActive,
-				AllowSearchPhone: true,
-				// The reader clamps the count, so the limit check stays correct.
-				NumDevices: 255,
-				CreatedAt:  createdAt,
-				UpdatedAt:  updatedAt,
-			},
-			wantErr: false,
-		},
-		"Error (device count + locking)": {
-			prepare: func(f *fields) {
-				f.sqlMock.
-					ExpectQuery(lockingQuery).
-					WithArgs(
-						user.ID(11),
-						1,
-					).
-					WillReturnRows(
-						sqlmock.NewRows(columns).AddRow(
-							user.ID(11),
-							"sms|123456789",
-							"username",
-							passwordHash,
-							phoneHash,
-							user.StateActive,
-							true,
-							createdAt,
-							updatedAt,
-						),
-					)
-				f.sqlMock.
-					ExpectQuery(countQuery).
-					WithArgs(
-						user.ID(11),
-					).
-					WillReturnError(errors.New("expected error"))
-			},
-			args: Args{
-				userID:  user.ID(11),
-				locking: true,
 			},
 			expected: nil,
 			wantErr:  true,
@@ -367,6 +224,116 @@ func Test_UserReader_Get(t *testing.T) {
 			diff := cmp.Diff(ret, tc.expected)
 			if diff != "" {
 				t.Errorf("[datastore] userReader.Get value is mismatch (-actual +expected):\n%s", diff)
+			}
+		})
+	}
+}
+
+func Test_UserReader_CountDevices(t *testing.T) {
+	t.Parallel()
+	ctrl := gomock.NewController(t)
+	t.Cleanup(ctrl.Finish)
+
+	type fields struct {
+		ctx     context.Context
+		sqlMock sqlmock.Sqlmock
+	}
+
+	type Args struct {
+		userID user.ID
+	}
+
+	type testcase struct {
+		prepare  func(f *fields)
+		args     Args
+		expected uint8
+		wantErr  bool
+	}
+
+	// CountDevices counts only the devices that are not deleted.
+	countQuery := fmt.Sprintf("^%s$", regexp.QuoteMeta(
+		"SELECT count(*) FROM `devices` WHERE user_id = ? AND `devices`.`deleted_at` IS NULL",
+	))
+	countColumns := []string{"count(*)"}
+
+	testCases := map[string]testcase{
+		"Success": {
+			prepare: func(f *fields) {
+				f.sqlMock.
+					ExpectQuery(countQuery).
+					WithArgs(user.ID(11)).
+					WillReturnRows(sqlmock.NewRows(countColumns).AddRow(int64(3)))
+			},
+			args: Args{
+				userID: user.ID(11),
+			},
+			expected: uint8(3),
+			wantErr:  false,
+		},
+		"Success (device count above uint8)": {
+			prepare: func(f *fields) {
+				f.sqlMock.
+					ExpectQuery(countQuery).
+					WithArgs(user.ID(11)).
+					WillReturnRows(sqlmock.NewRows(countColumns).AddRow(int64(256)))
+			},
+			args: Args{
+				userID: user.ID(11),
+			},
+			expected: uint8(255),
+			wantErr:  false,
+		},
+		"Error (device count)": {
+			prepare: func(f *fields) {
+				f.sqlMock.
+					ExpectQuery(countQuery).
+					WithArgs(user.ID(11)).
+					WillReturnError(errors.New("expected error"))
+			},
+			args: Args{
+				userID: user.ID(11),
+			},
+			expected: uint8(0),
+			wantErr:  true,
+		},
+	}
+
+	for description, tc := range testCases {
+		t.Run(description, func(t *testing.T) {
+			db, sqlMock := mocks.NewMysql(t)
+			mocks.Setup(t, db)
+
+			f := &fields{
+				ctx:     t.Context(),
+				sqlMock: sqlMock,
+			}
+
+			doneSqlMock := mocks.ExpectSqlMock(
+				t,
+				f.sqlMock,
+				func() {
+					tc.prepare(f)
+				},
+			)
+			defer doneSqlMock()
+
+			var (
+				err    error
+				ret    uint8
+				reader = NewReader()
+			)
+
+			err = db.WithDB(f.ctx, sql.TxSourceReplicas, func(dbCtx context.Context) error {
+				ret, err = reader.CountDevices(dbCtx, tc.args.userID)
+				return err
+			})
+			if (err != nil) != tc.wantErr {
+				t.Errorf("[datastore] userReader.CountDevices error = %v, wantErr %v", err, tc.wantErr)
+			}
+
+			diff := cmp.Diff(ret, tc.expected)
+			if diff != "" {
+				t.Errorf("[datastore] userReader.CountDevices value is mismatch (-actual +expected):\n%s", diff)
 			}
 		})
 	}

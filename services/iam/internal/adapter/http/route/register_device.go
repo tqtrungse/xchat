@@ -39,7 +39,7 @@ const (
 type DeviceRegisterer interface {
 	Register(
 		ctx context.Context,
-		identity register.Identity,
+		identity *register.Identity,
 		req *register.Request,
 	) (*register.Response, error)
 }
@@ -117,7 +117,7 @@ func (h *RegisterDeviceHandler) handle(c *gin.Context) {
 		ExternalID: userExternalID,
 		PhoneHash:  phoneHash,
 	}
-	resp, err := h.usecase.Register(ctx, identity, &req)
+	resp, err := h.usecase.Register(ctx, &identity, &req)
 	if err != nil {
 		respondUsecaseFailure(
 			c,
@@ -147,8 +147,8 @@ func (h *RegisterDeviceHandler) handle(c *gin.Context) {
 	case httpx.IsClientGone(c, err):
 		h.rejections.Record(rejection.ResponseWrite, err)
 		// The device exists, but the client may not have the ID. The client
-		// that tries again gets a conflict, without the ID. The log helps to
-		// find the device afterward.
+		// can send the same request again to get the ID. The log helps to find
+		// the device afterward.
 		h.logger.Warn(
 			"client left before the response of register device",
 			zap.Uint64("user_id", userID),

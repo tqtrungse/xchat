@@ -16,12 +16,11 @@ type Info struct {
 	PasswordHash     []byte
 	PhoneHash        []byte
 	State            State
-	NumDevices       uint8
 	AllowSearchPhone bool
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 }
 
-func (i Info) ReachMaxDevices() bool {
-	return i.NumDevices >= maxDevices
+func ReachMaxDevices(numDevices uint8) bool {
+	return numDevices >= maxDevices
 }

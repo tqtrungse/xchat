@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"xchat/services/iam/internal/application/device/issueticket"
 	"xchat/services/iam/internal/domain/device"
@@ -158,6 +159,170 @@ func Test_DeviceReader_GetMeta(t *testing.T) {
 				t.Errorf("[datastore] deviceReader.GetMeta value is mismatch (-actual +expected):\n%s", diff)
 			}
 		})
+	}
+}
+
+func Test_DeviceReader_GetByIdentityPub(t *testing.T) {
+	t.Parallel()
+
+	type fields struct {
+		ctx     context.Context
+		sqlMock sqlmock.Sqlmock
+	}
+
+	type testcase struct {
+		prepare  func(f *fields)
+		expected *device.Info
+		wantErr  bool
+	}
+
+	identityPub := make([]byte, 32)
+	_, _ = rand.Read(identityPub)
+	peerPub := make([]byte, 32)
+	_, _ = rand.Read(peerPub)
+	createdAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	// The query finds the device by the identity public key only. The owner
+	// and the peer public key are not in the query, so that the caller sees a
+	// device of another user. The deleted_at condition makes sure that a
+	// deleted device is not found.
+	selectQuery := strings.Join([]string{
+		"SELECT * FROM `devices`",
+		"WHERE identity_pub = ? AND `devices`.`deleted_at` IS NULL",
+		"LIMIT ?",
+	}, " ")
+	query := fmt.Sprintf("^%s$", regexp.QuoteMeta(selectQuery))
+	columns := []string{
+		"id",
+		"user_id",
+		"name",
+		"state",
+		"peer_pub",
+		"identity_pub",
+		"created_at",
+		"updated_at",
+		"seen_at",
+		"deleted_at",
+	}
+
+	testCases := map[string]testcase{
+		"Success (found)": {
+			prepare: func(f *fields) {
+				f.sqlMock.
+					ExpectQuery(query).
+					WithArgs(
+						identityPub,
+						1,
+					).
+					WillReturnRows(
+						sqlmock.NewRows(columns).AddRow(
+							uint64(21),
+							uint64(123),
+							"iPhone 15 iOS 18",
+							device.StateLocked,
+							peerPub,
+							identityPub,
+							createdAt,
+							createdAt,
+							createdAt,
+							nil,
+						),
+					)
+			},
+			expected: &device.Info{
+				ID:          device.ID(21),
+				UserID:      user.ID(123),
+				Name:        "iPhone 15 iOS 18",
+				State:       device.StateLocked,
+				PeerPub:     peerPub,
+				IdentityPub: identityPub,
+				CreatedAt:   createdAt,
+				UpdatedAt:   createdAt,
+				SeenAt:      createdAt,
+			},
+			wantErr: false,
+		},
+		"Success (not found)": {
+			prepare: func(f *fields) {
+				f.sqlMock.
+					ExpectQuery(query).
+					WithArgs(
+						identityPub,
+						1,
+					).
+					WillReturnRows(sqlmock.NewRows(columns))
+			},
+			expected: nil,
+			wantErr:  false,
+		},
+		"Error": {
+			prepare: func(f *fields) {
+				f.sqlMock.
+					ExpectQuery(query).
+					WithArgs(
+						identityPub,
+						1,
+					).
+					WillReturnError(errors.New("expected error"))
+			},
+			expected: nil,
+			wantErr:  true,
+		},
+	}
+
+	for description, tc := range testCases {
+		t.Run(description, func(t *testing.T) {
+			db, sqlMock := mocks.NewMysql(t)
+			mocks.Setup(t, db)
+
+			f := &fields{
+				ctx:     t.Context(),
+				sqlMock: sqlMock,
+			}
+
+			doneSqlMock := mocks.ExpectSqlMock(
+				t,
+				f.sqlMock,
+				func() {
+					tc.prepare(f)
+				},
+			)
+			defer doneSqlMock()
+
+			var (
+				err    error
+				ret    *device.Info
+				reader = NewReader()
+			)
+
+			err = db.WithDB(f.ctx, sql.TxSourcePrimary, func(dbCtx context.Context) error {
+				ret, err = reader.GetByIdentityPub(dbCtx, identityPub)
+				return err
+			})
+			if (err != nil) != tc.wantErr {
+				t.Errorf("[datastore] deviceReader.GetByIdentityPub error = %v, wantErr %v", err, tc.wantErr)
+			}
+
+			diff := cmp.Diff(ret, tc.expected)
+			if diff != "" {
+				t.Errorf("[datastore] deviceReader.GetByIdentityPub value is mismatch (-actual +expected):\n%s", diff)
+			}
+		})
+	}
+}
+
+// Test_DeviceReader_GetByIdentityPub_NoDB checks that GetByIdentityPub returns
+// sql.ErrExtractDB when the context has no DB handle.
+func Test_DeviceReader_GetByIdentityPub_NoDB(t *testing.T) {
+	t.Parallel()
+
+	reader := NewReader()
+	ret, err := reader.GetByIdentityPub(t.Context(), nil)
+	if !errors.Is(err, sql.ErrExtractDB) {
+		t.Errorf("[datastore] deviceReader.GetByIdentityPub error = %v, want %v", err, sql.ErrExtractDB)
+	}
+	if ret != nil {
+		t.Errorf("[datastore] deviceReader.GetByIdentityPub value = %+v, want nil", ret)
 	}
 }
 
