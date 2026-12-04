@@ -262,6 +262,23 @@ func TestIssueDeviceTicketSuccess(t *testing.T) {
 	require.Equal(t, []byte{4, 5, 6}, resp.Hub.PublicKey)
 }
 
+// TestIssueDeviceTicketAcceptsBodyAtLimit checks the boundary of the body limit.
+// A body of exactly maxIssueDeviceTicketBodyBytes bytes is valid. The trailing
+// spaces are valid JSON white space. expectIssueTicket checks the decoded request.
+func TestIssueDeviceTicketAcceptsBodyAtLimit(t *testing.T) {
+	body := validIssueDeviceTicketBody +
+		strings.Repeat(" ", maxIssueDeviceTicketBodyBytes-len(validIssueDeviceTicketBody))
+	require.Len(t, body, maxIssueDeviceTicketBodyBytes)
+
+	f := newIssueDeviceTicketFixture(t, testToken("42"))
+	f.expectIssueTicket(newTestTicketResponse(), nil)
+
+	recorder := f.post(body)
+
+	require.Equal(t, nethttp.StatusOK, recorder.Code)
+	f.requireRejections(t, nil)
+}
+
 func TestIssueDeviceTicketRejectsRequest(t *testing.T) {
 	for _, test := range []struct {
 		name           string
@@ -329,6 +346,19 @@ func TestIssueDeviceTicketRejectsRequest(t *testing.T) {
 			name:       "body is too large",
 			claims:     testToken("42"),
 			body:       `{"device_id":"` + strings.Repeat("1", maxIssueDeviceTicketBodyBytes) + `"}`,
+			wantStatus: nethttp.StatusRequestEntityTooLarge,
+			wantJSON:   `{"error":"request_too_large","error_description":"request body is too large"}`,
+			wantRejections: map[rejection.Reason]uint64{
+				rejection.RequestBody: 1,
+			},
+		},
+		{
+			// The smallest body that is too large. The trailing spaces are valid
+			// JSON white space, so only the size rejects the body.
+			name:   "body is one byte over the limit",
+			claims: testToken("42"),
+			body: validIssueDeviceTicketBody +
+				strings.Repeat(" ", maxIssueDeviceTicketBodyBytes+1-len(validIssueDeviceTicketBody)),
 			wantStatus: nethttp.StatusRequestEntityTooLarge,
 			wantJSON:   `{"error":"request_too_large","error_description":"request body is too large"}`,
 			wantRejections: map[rejection.Reason]uint64{

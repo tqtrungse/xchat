@@ -98,8 +98,6 @@ func (h *RegisterDeviceHandler) handle(c *gin.Context) {
 		return
 	}
 
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRegisterDeviceBodyBytes)
-
 	// The clear runs before the decoding can fail. The decoder can fill a buffer
 	// before it reports an error, so a failed decoding also clears the buffers.
 	var req register.Request
@@ -108,7 +106,7 @@ func (h *RegisterDeviceHandler) handle(c *gin.Context) {
 		h.clearBuffer(req.DevicePeerPub)
 		h.clearBuffer(req.DeviceIdentityPub)
 	}()
-	if !decodeRequestBody(c, h.rejections, &req) {
+	if !decodeRequestBody(c, h.rejections, &req, maxRegisterDeviceBodyBytes) {
 		return
 	}
 

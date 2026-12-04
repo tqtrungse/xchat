@@ -8,6 +8,7 @@ package route
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -15,10 +16,12 @@ import (
 	"xchat/services/iam/internal/adapter/http/rejection"
 
 	"xchat/pkg/log"
+	slicepool "xchat/pkg/pool/slice"
 	"xchat/pkg/reject"
 
 	"github.com/gin-gonic/gin"
 	"github.com/mailru/easyjson"
+	"github.com/mailru/easyjson/jlexer"
 	"go.uber.org/zap"
 )
 
@@ -78,30 +81,48 @@ func withTimeout(ctx context.Context, timeout time.Duration) (context.Context, c
 	return context.WithTimeout(ctx, timeout)
 }
 
-// decodeRequestBody reads the JSON body of the request into out. The caller
-// must limit the size of the body with http.MaxBytesReader before it calls
-// decodeRequestBody.
+// decodeRequestBody reads the JSON body of the request into out. A body larger
+// than maxBodyBytes gives 413. The pooled buffer limits the read, so
+// http.MaxBytesReader is not necessary.
+//
+// The decoder copies each value out of the buffer, and decodeRequestBody clears
+// the buffer before it returns it to the pool. Other copies stay: the heap
+// buffer of each string with an escape, and the buffers of net/http and TLS.
 //
 // If the decoding fails, decodeRequestBody records the rejection, writes the
-// error response, and returns false. The caller must stop. The caller must
-// still clear the buffers of out, because the decoder can fill them before it
-// fails.
+// error response, and returns false. The caller must stop, and must still clear
+// the buffers of out, because the decoder can fill them before it fails.
 func decodeRequestBody(
 	c *gin.Context,
 	rejections *reject.Stats[rejection.Reason],
 	out easyjson.Unmarshaler,
+	maxBodyBytes int,
 ) bool {
-	err := easyjson.UnmarshalFromReader(c.Request.Body, out)
+	body := slicepool.Get(maxBodyBytes + 1)
+	defer slicepool.PutZeroed(body)
+
+	bodyLength, err := io.ReadFull(c.Request.Body, body)
+	switch {
+	case err == nil:
+		// The body filled the buffer, so it has more than maxBodyBytes bytes.
+		rejections.Record(rejection.RequestBody, httpx.ErrBodyTooLarge)
+		httpx.RespondError(c, http.StatusRequestEntityTooLarge, "request_too_large", httpx.ErrBodyTooLarge.Error())
+		return false
+
+	case errors.Is(err, io.EOF),
+		errors.Is(err, io.ErrUnexpectedEOF):
+		// The body ended before the buffer was full. io.ReadFull gives io.EOF
+		// for an empty body.
+		lexer := jlexer.Lexer{Data: body[:bodyLength]}
+		out.UnmarshalEasyJSON(&lexer)
+		err = lexer.Error()
+	}
 	if err == nil {
 		return true
 	}
 
-	// Decoder errors can contain request values; record only the rejection category.
-	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
-		rejections.Record(rejection.RequestBody, httpx.ErrBodyTooLarge)
-		httpx.RespondError(c, http.StatusRequestEntityTooLarge, "request_too_large", httpx.ErrBodyTooLarge.Error())
-		return false
-	}
+	// The read or the decoding failed. Decoder errors can contain request
+	// values; record only the rejection category.
 	rejections.Record(rejection.RequestBody, httpx.ErrBodyInvalid)
 	httpx.RespondError(c, http.StatusBadRequest, "invalid_request_body", httpx.ErrBodyInvalid.Error())
 	return false

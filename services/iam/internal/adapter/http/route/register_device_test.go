@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	nethttp "net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"xchat/services/iam/internal/adapter/http/httpx"
@@ -225,6 +227,18 @@ func (f *registerDeviceFixture) expectRegister(
 		})
 }
 
+// requireValidRegisterDeviceRequest checks that req has each field of
+// validRegisterDeviceBody.
+func requireValidRegisterDeviceRequest(t *testing.T, req *register.Request) {
+	t.Helper()
+
+	require.Equal(t, "alice", req.Username)
+	require.Equal(t, []byte("password"), req.Password)
+	require.Equal(t, "iPhone 15 iOS 18", req.DeviceName)
+	require.Equal(t, []byte("identity"), req.DeviceIdentityPub)
+	require.Equal(t, []byte("peer"), req.DevicePeerPub)
+}
+
 // log gives the text that the logger wrote.
 func (f *registerDeviceFixture) log(t *testing.T) string {
 	t.Helper()
@@ -258,10 +272,7 @@ func (f *registerDeviceFixture) requireRejections(t *testing.T, want map[rejecti
 func TestRegisterDeviceSuccess(t *testing.T) {
 	f := newRegisterDeviceFixture(t, testToken("42"))
 	f.expectRegister(
-		func(req *register.Request) {
-			require.Equal(t, "alice", req.Username)
-			require.Equal(t, "iPhone 15 iOS 18", req.DeviceName)
-		},
+		func(req *register.Request) { requireValidRegisterDeviceRequest(t, req) },
 		&register.Response{DeviceID: "dev-1"},
 		nil,
 	)
@@ -306,6 +317,77 @@ func TestRegisterDeviceAcceptsLargestValidBody(t *testing.T) {
 
 	require.Equal(t, nethttp.StatusCreated, recorder.Code)
 	f.requireRejections(t, nil)
+}
+
+// TestRegisterDeviceAcceptsBodyAtLimit checks the boundary of the body limit. A
+// body of exactly maxRegisterDeviceBodyBytes bytes is valid. The trailing spaces
+// are valid JSON white space.
+func TestRegisterDeviceAcceptsBodyAtLimit(t *testing.T) {
+	body := validRegisterDeviceBody +
+		strings.Repeat(" ", maxRegisterDeviceBodyBytes-len(validRegisterDeviceBody))
+	require.Len(t, body, maxRegisterDeviceBodyBytes)
+
+	f := newRegisterDeviceFixture(t, testToken("42"))
+	f.expectRegister(
+		func(req *register.Request) { requireValidRegisterDeviceRequest(t, req) },
+		&register.Response{DeviceID: "dev-1"},
+		nil,
+	)
+
+	recorder := f.post(body)
+
+	require.Equal(t, nethttp.StatusCreated, recorder.Code)
+	f.requireRejections(t, nil)
+}
+
+// TestRegisterDeviceReadsBodyInParts checks that the handler reads a body that
+// the reader returns one byte at a time. A network body can arrive in parts.
+func TestRegisterDeviceReadsBodyInParts(t *testing.T) {
+	f := newRegisterDeviceFixture(t, testToken("42"))
+	f.expectRegister(
+		func(req *register.Request) { requireValidRegisterDeviceRequest(t, req) },
+		&register.Response{DeviceID: "dev-1"},
+		nil,
+	)
+
+	request := httptest.NewRequest(
+		nethttp.MethodPost,
+		"/api/device/register",
+		iotest.OneByteReader(strings.NewReader(validRegisterDeviceBody)),
+	)
+	recorder := httptest.NewRecorder()
+	f.engine.ServeHTTP(recorder, request)
+
+	require.Equal(t, nethttp.StatusCreated, recorder.Code)
+	f.requireRejections(t, nil)
+}
+
+// TestRegisterDeviceRejectsBodyReadError checks that a failed read of the body
+// gives 400, and that the response does not contain the text of the error. The
+// use case has no expectation, so a call to it fails the test.
+func TestRegisterDeviceRejectsBodyReadError(t *testing.T) {
+	f := newRegisterDeviceFixture(t, testToken("42"))
+
+	request := httptest.NewRequest(
+		nethttp.MethodPost,
+		"/api/device/register",
+		io.MultiReader(
+			strings.NewReader(`{"username":"alice"`),
+			iotest.ErrReader(errors.New("connection reset")),
+		),
+	)
+	recorder := httptest.NewRecorder()
+	f.engine.ServeHTTP(recorder, request)
+
+	require.Equal(t, nethttp.StatusBadRequest, recorder.Code)
+	require.JSONEq(
+		t,
+		`{"error":"invalid_request_body","error_description":"invalid request body"}`,
+		recorder.Body.String(),
+	)
+	f.requireRejections(t, map[rejection.Reason]uint64{
+		rejection.RequestBody: 1,
+	})
 }
 
 // TestRegisterDeviceIgnoresPhoneInBody checks that the handler takes the phone
@@ -440,6 +522,19 @@ func TestRegisterDeviceRejectsRequest(t *testing.T) {
 			name:       "body is too large",
 			claims:     testToken("42"),
 			body:       `{"username":"` + strings.Repeat("a", maxRegisterDeviceBodyBytes) + `"}`,
+			wantStatus: nethttp.StatusRequestEntityTooLarge,
+			wantJSON:   `{"error":"request_too_large","error_description":"request body is too large"}`,
+			wantRejections: map[rejection.Reason]uint64{
+				rejection.RequestBody: 1,
+			},
+		},
+		{
+			// The smallest body that is too large. The trailing spaces are valid
+			// JSON white space, so only the size rejects the body.
+			name:   "body is one byte over the limit",
+			claims: testToken("42"),
+			body: validRegisterDeviceBody +
+				strings.Repeat(" ", maxRegisterDeviceBodyBytes+1-len(validRegisterDeviceBody)),
 			wantStatus: nethttp.StatusRequestEntityTooLarge,
 			wantJSON:   `{"error":"request_too_large","error_description":"request body is too large"}`,
 			wantRejections: map[rejection.Reason]uint64{

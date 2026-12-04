@@ -77,10 +77,8 @@ func (h *IssueDeviceTicketHandler) handle(c *gin.Context) {
 		return
 	}
 
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxIssueDeviceTicketBodyBytes)
-
 	var req issueticket.Request
-	if !decodeRequestBody(c, h.rejections, &req) {
+	if !decodeRequestBody(c, h.rejections, &req, maxIssueDeviceTicketBodyBytes) {
 		return
 	}
 
