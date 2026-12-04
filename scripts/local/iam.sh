@@ -6,8 +6,9 @@
 #
 # The script prepares the local files that IAM needs:
 #   - a self-signed certificate for localhost;
-#   - an Ed25519 key to sign tickets in the local AWS Secrets Manager (moto, see
-#     deploy/local-docker-compose.yaml), if the secret does not exist;
+#   - an Ed25519 key to sign tickets and a password pepper in the local AWS
+#     Secrets Manager (moto, see deploy/local-docker-compose.yaml), if the
+#     secrets do not exist;
 #   - a FAKE descriptor of the hub, if the config has no descriptor file.
 #
 # IAM reads each secret from AWS Secrets Manager. The script removes the AWS
@@ -29,9 +30,10 @@ LOCAL_DESCRIPTOR_FILE="$LOCAL_DIR/.local.hub-descriptor.json"
 TEMPLATE_FILE="$SERVICE_DIR/cmd/.template.env"
 
 # The local AWS Secrets Manager of deploy/local-docker-compose.yaml, and the
-# default name of the secret that holds the ticket signing key ring.
+# default names of the secrets that hold the key rings.
 LOCAL_SECRETS_ENDPOINT="http://127.0.0.1:4566"
 LOCAL_TICKET_SIGNING_SECRET_ID="xchat/iam/local/ticket-signing-keys"
+LOCAL_PASSWORD_PEPPER_SECRET_ID="xchat/iam/local/password-peppers"
 
 # The values of the fake hub descriptor. They must match hub.Descriptor.Validate.
 HUB_LOCAL_ADDRESS="localhost:2009"
@@ -131,6 +133,35 @@ if ! aws secretsmanager list-secrets --max-results 1 >/dev/null 2>&1; then
   exit 1
 fi
 
+# Create the secret SECRET_ID in the local secret store, if it does not exist.
+# moto keeps the secrets in memory, so a restart of the container loses them.
+# The function uses VALUE, or the output of GENERATOR for an empty VALUE. The
+# value goes through stdin, so it does not appear in the process list.
+ensure_local_secret() {
+  local secret_id="$1" value="$2" generator="$3"
+  if aws secretsmanager describe-secret --secret-id "$secret_id" >/dev/null 2>&1; then
+    return
+  fi
+  if [[ -z "$value" ]]; then
+    value="$("$generator")"
+  fi
+  printf '%s' "$value" |
+    aws secretsmanager create-secret \
+      --name "$secret_id" \
+      --secret-string file:///dev/stdin >/dev/null
+  echo "Created the secret $secret_id in $LOCAL_SECRETS_ENDPOINT" >&2
+}
+
+# Remove the old KEY from the config file. IAM does not read a key from the
+# config, so the file must not hold one.
+remove_old_config_key() {
+  local key="$1"
+  if grep -qE "^$key=" "$CONFIG_FILE"; then
+    delete_config "$key"
+    echo "Removed $key from $CONFIG_FILE" >&2
+  fi
+}
+
 # Print a new key ring with one Ed25519 seed of version 1. The last 32 bytes of
 # the PKCS#8 DER form are the seed. The pipe keeps the private key out of the
 # file system.
@@ -141,6 +172,12 @@ new_ticket_signing_keys() {
       tail -c 32 |
       openssl base64 -A
   )"
+}
+
+# Print a new key ring with one password pepper of version 1 and 32 random
+# bytes.
+new_password_peppers() {
+  printf '1:%s' "$(openssl rand -base64 32 | tr -d '\n')"
 }
 
 # IAM signs each ticket with an Ed25519 seed. The key ring holds version:seed
@@ -166,32 +203,37 @@ if [[ -z "$TICKET_SIGNING_SECRET_ID" ]]; then
   set_config TICKET_SIGNING_SECRET_ID "$TICKET_SIGNING_SECRET_ID"
 fi
 
-# moto keeps the secrets in memory, so a restart of the container loses them.
-# Then create the secret again.
-if ! aws secretsmanager describe-secret --secret-id "$TICKET_SIGNING_SECRET_ID" >/dev/null 2>&1; then
-  if [[ -z "$TICKET_SIGNING_KEYS" ]]; then
-    TICKET_SIGNING_KEYS="$(new_ticket_signing_keys)"
-  fi
-  # The value goes through stdin, so it does not appear in the process list.
-  printf '%s' "$TICKET_SIGNING_KEYS" |
-    aws secretsmanager create-secret \
-      --name "$TICKET_SIGNING_SECRET_ID" \
-      --secret-string file:///dev/stdin >/dev/null
-  echo "Created the secret $TICKET_SIGNING_SECRET_ID in $LOCAL_SECRETS_ENDPOINT" >&2
-fi
+ensure_local_secret "$TICKET_SIGNING_SECRET_ID" "$TICKET_SIGNING_KEYS" new_ticket_signing_keys
 unset TICKET_SIGNING_KEYS
-
-# IAM does not read a key from the config. Remove the old keys, so that the file
-# holds no ticket signing key.
-for old_key in TICKET_SIGNING_KEYS TICKET_SIGNING_PRIVATE_KEY; do
-  if grep -qE "^$old_key=" "$CONFIG_FILE"; then
-    delete_config "$old_key"
-    echo "Removed $old_key from $CONFIG_FILE" >&2
-  fi
-done
+remove_old_config_key TICKET_SIGNING_KEYS
+remove_old_config_key TICKET_SIGNING_PRIVATE_KEY
 
 if [[ -z "$(get_config TICKET_SIGNING_KEY_ID)" ]]; then
   set_config TICKET_SIGNING_KEY_ID 1
+fi
+
+# IAM hashes each password credential with a keyed hash. The key ring holds
+# version:pepper pairs. An older config holds the key ring in
+# PASSWORD_PEPPER_KEYS. If the secret does not exist, the script moves that key
+# ring to the secret store. A new pepper makes each stored password hash of the
+# local database useless, because IAM cannot verify it.
+PASSWORD_PEPPER_KEYS="$(get_config PASSWORD_PEPPER_KEYS)"
+if [[ "$PASSWORD_PEPPER_KEYS" == *"<"* ]]; then
+  PASSWORD_PEPPER_KEYS=""
+fi
+
+PASSWORD_PEPPER_SECRET_ID="$(get_config PASSWORD_PEPPER_SECRET_ID)"
+if [[ -z "$PASSWORD_PEPPER_SECRET_ID" ]]; then
+  PASSWORD_PEPPER_SECRET_ID="$LOCAL_PASSWORD_PEPPER_SECRET_ID"
+  set_config PASSWORD_PEPPER_SECRET_ID "$PASSWORD_PEPPER_SECRET_ID"
+fi
+
+ensure_local_secret "$PASSWORD_PEPPER_SECRET_ID" "$PASSWORD_PEPPER_KEYS" new_password_peppers
+unset PASSWORD_PEPPER_KEYS
+remove_old_config_key PASSWORD_PEPPER_KEYS
+
+if [[ -z "$(get_config PASSWORD_PEPPER_CURRENT)" ]]; then
+  set_config PASSWORD_PEPPER_CURRENT 1
 fi
 
 # The hub is not part of this repository yet. For a local run, the script makes

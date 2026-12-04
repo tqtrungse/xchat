@@ -34,10 +34,12 @@ keeps the CPU cost and the busy path, and gives little extra protection because
 Argon2id already sets the cost of a guess.
 
 ### 2. Key ring in configuration
-`PASSWORD_PEPPER_KEYS` holds `version:base64` pairs separated by commas, for
-example `1:<base64>,2:<base64>`. `PASSWORD_PEPPER_CURRENT` holds the version for new
-hashes. In production, the values come from the secret manager through environment
-variables. Alternative: one key without a version. It makes a rotation impossible
+The AWS Secrets Manager secret that `PASSWORD_PEPPER_SECRET_ID` names holds
+`version:base64` pairs separated by commas, for example `1:<base64>,2:<base64>`.
+IAM reads it at start, as it reads the ticket signing key ring. The configuration
+holds only the ID of the secret. `PASSWORD_PEPPER_CURRENT` holds the version for
+new hashes. It stays in the configuration, because it is not secret, and a
+rotation changes it in a second step, after each instance has the new pepper. Alternative: one key without a version. It makes a rotation impossible
 without a reset of all users.
 
 ### 3. Store the version in a column

@@ -10,15 +10,16 @@ import "time"
 const maxDevices = 5
 
 type Info struct {
-	ID               ID
-	ExternalID       string
-	Username         string
-	PasswordHash     []byte
-	PhoneHash        []byte
-	State            State
-	AllowSearchPhone bool
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	ID                 ID
+	ExternalID         string
+	Username           string
+	PasswordHash       []byte
+	PasswordKeyVersion uint8
+	PhoneHash          []byte
+	State              State
+	AllowSearchPhone   bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 func ReachMaxDevices(numDevices uint8) bool {

@@ -69,6 +69,16 @@ func buildRoutes(
 		return nil, nil, fmt.Errorf("failed to load the hub descriptor: %w", err)
 	}
 
+	passwordPeppers, passwordPepperCurrent, err := loadPasswordPeppers(ctx, loader, secretReader)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to load the password peppers: %w", err)
+	}
+
+	passwordHasher, err := crypto.NewKeyedHasher(passwordPeppers, passwordPepperCurrent)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to create the password hasher: %w", err)
+	}
+
 	routeConfig := route.LoadConfig(loader)
 
 	db := sql.NewMySql(logger)
@@ -88,12 +98,11 @@ func buildRoutes(
 	// The methods of these types have pointer receivers, so the pointers, and not
 	// the values, implement the ports of the use cases.
 	var (
-		keyDeriver     = crypto.NewX25519()
-		passwordHasher = crypto.NewBcrypt(0) // The default is 3/4 of GOMAXPROCS.
-		userReader     = user.NewReader()
-		userWriter     = user.NewWriter()
-		deviceReader   = device.NewReader()
-		deviceWriter   = device.NewWriter()
+		keyDeriver   = crypto.NewX25519()
+		userReader   = user.NewReader()
+		userWriter   = user.NewWriter()
+		deviceReader = device.NewReader()
+		deviceWriter = device.NewWriter()
 	)
 
 	registerDeviceUsecase := register.New(
@@ -101,7 +110,7 @@ func buildRoutes(
 		logger,
 		intGenerator,
 		&keyDeriver,
-		&passwordHasher,
+		passwordHasher,
 		&userReader,
 		&userWriter,
 		&deviceReader,

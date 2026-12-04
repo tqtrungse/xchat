@@ -11,5 +11,4 @@ var (
 	ErrX25519InvalidPeerPub      = errors.New("invalid X25519 public key length")
 	ErrX25519NonCanonicalPeerPub = errors.New("non-canonical X25519 public key encoding")
 	ErrX25519InvalidDerive       = errors.New("invalid X25519 public key: ECDH failed")
-	ErrBcryptInvalidHash         = errors.New("invalid bcrypt hash")
 )

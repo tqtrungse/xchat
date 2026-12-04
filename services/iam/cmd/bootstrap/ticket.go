@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"xchat/services/iam/internal/infrastructure/crypto"
 
@@ -21,12 +20,7 @@ import (
 	"xchat/pkg/secret"
 )
 
-const (
-	ticketSigningSecretIDKey = "TICKET_SIGNING_SECRET_ID"
-
-	// secretReadTimeout limits the read of the ticket signing secret at start.
-	secretReadTimeout = 10 * time.Second
-)
+const ticketSigningSecretIDKey = "TICKET_SIGNING_SECRET_ID"
 
 // loadTicketSigner makes the signer with the seed that TICKET_SIGNING_KEY_ID
 // names. reader reads the key ring from the secret that TICKET_SIGNING_SECRET_ID
@@ -41,14 +35,9 @@ func loadTicketSigner(
 		return nil, errors.New("invalid TICKET_SIGNING_KEY_ID")
 	}
 
-	secretID := strings.TrimSpace(loader.GetString(ticketSigningSecretIDKey))
-	if len(secretID) == 0 {
-		return nil, fmt.Errorf("%s is required", ticketSigningSecretIDKey)
-	}
-
-	keysValue, err := secret.Read(ctx, reader, secretID, secretReadTimeout)
+	keysValue, err := readSecretSetting(ctx, loader, reader, ticketSigningSecretIDKey)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read the secret in %s: %w", ticketSigningSecretIDKey, err)
+		return nil, err
 	}
 
 	seedsByVersion, err := parseTicketSigningKeys(keysValue)

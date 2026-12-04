@@ -18,9 +18,10 @@ the credential after the request. IAM SHALL compare hashes in constant time.
 ## ADDED Requirements
 
 ### Requirement: Server key for the credential hash
-IAM SHALL read each pepper from the setting `PASSWORD_PEPPER_KEYS` at start. A
-pepper SHALL have at least 32 random bytes. The pepper SHALL NOT be in the
-database, in the repository, or in a log.
+IAM SHALL read each pepper at start from the AWS Secrets Manager secret that
+`PASSWORD_PEPPER_SECRET_ID` names. A pepper SHALL have at least 32 random bytes.
+The pepper SHALL NOT be in the database, in the configuration, in the repository,
+or in a log.
 
 #### Scenario: Pepper too short
 - **WHEN** a configured pepper has fewer than 32 bytes

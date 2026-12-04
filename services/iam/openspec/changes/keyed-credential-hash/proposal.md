@@ -13,8 +13,8 @@ closes that path and removes the CPU cost.
 ## What Changes
 
 - IAM stores `HMAC-SHA256(pepper, credential)` instead of bcrypt of the credential.
-- The pepper is a secret key that IAM reads from its configuration at start. It is
-  not in the database and not in the repository. Each key has a version, and IAM
+- The pepper is a secret key that IAM reads from AWS Secrets Manager at start. It
+  is not in the database, not in the configuration, and not in the repository. Each key has a version, and IAM
   stores the version with each hash.
 - IAM checks the hash with a constant-time comparison.
 - IAM removes the limit of concurrent hash operations. A register request no longer
@@ -46,5 +46,5 @@ closes that path and removes the CPU cost.
   `internal/domain/user` (key version), `internal/infrastructure/mysql/user`,
   `cmd/bootstrap` (config), `scripts/local/iam.sh` (local pepper).
 - Database: migration of the `users` table with ridgepole.
-- Configuration: new keys `PASSWORD_PEPPER_KEYS` and `PASSWORD_PEPPER_CURRENT`.
+- Configuration: new keys `PASSWORD_PEPPER_SECRET_ID` and `PASSWORD_PEPPER_CURRENT`.
 - API: no change of the request or the response format.

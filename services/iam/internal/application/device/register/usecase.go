@@ -8,7 +8,6 @@ package register
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
 	"fmt"
@@ -24,6 +23,10 @@ import (
 
 	"go.uber.org/zap"
 )
+
+// credentialSize is the length of the Argon2id credential that the client
+// sends. The password-credential spec fixes this length.
+const credentialSize = 32
 
 // Usecase registers a device for a user. It creates the user if the user
 // does not exist. For an existing user, it checks the credentials, the state,
@@ -105,7 +108,7 @@ func (u *Usecase) Register(
 		return &Response{DeviceID: deviceID.String()}, nil
 	}
 
-	existingID, err := u.checkAndCreateDevice(ctx, identity, req, storedUser, deviceID)
+	existingID, err := u.checkAndCreateDevice(ctx, identity, req, deviceID)
 	if err != nil {
 		return nil, err
 	}
@@ -122,10 +125,10 @@ func (u *Usecase) verifyInput(
 	if identity == nil || req == nil {
 		return ErrRequestInvalid
 	}
-	// The client sends the SHA-256 digest of the password, not the password.
-	// Thus, a password of a different length does not come from a valid client.
+	// The client sends the Argon2id credential, not the password. Thus, a
+	// credential of a different length does not come from a valid client.
 	if identity.UserID == 0 ||
-		len(req.Password) != sha256.Size ||
+		len(req.Password) != credentialSize ||
 		!user.IsValidUsername(req.Username) ||
 		!user.IsValidPhoneHash(identity.PhoneHash) ||
 		!device.IsValidName(req.DeviceName) {
@@ -147,14 +150,17 @@ func (u *Usecase) verifyInput(
 }
 
 func (u *Usecase) verifyCredentials(
-	ctx context.Context,
 	storedUser *user.Info,
 	req *Request,
 	phoneHash []byte,
 ) error {
-	// The password check always runs, even if the username or the phone is
+	// The credential check always runs, even if the username or the phone is
 	// wrong. Therefore, the response time does not show the cause.
-	err := u.passwordHasher.Verify(ctx, req.Password, storedUser.PasswordHash)
+	err := u.passwordHasher.Verify(
+		req.Password,
+		storedUser.PasswordHash,
+		storedUser.PasswordKeyVersion,
+	)
 	usernameMatch := subtle.ConstantTimeCompare(
 		bytesconv.StringToBytes(req.Username),
 		bytesconv.StringToBytes(storedUser.Username),
@@ -180,6 +186,11 @@ func (u *Usecase) generateDeviceID() (device.ID, error) {
 	return device.ID(id), nil
 }
 
+// getUser reads the user without a lock. This read selects the path: a new
+// user or an existing user. Do not replace it with a locking read. InnoDB in
+// REPEATABLE READ then takes a gap lock for a user ID without a row. Snowflake
+// IDs increase, so two first registrations hold the same gap. Each insert then
+// waits for the gap lock of the other, and InnoDB ends one with a deadlock.
 func (u *Usecase) getUser(
 	ctx context.Context,
 	identity *Identity,
@@ -202,14 +213,16 @@ func (u *Usecase) createUser(
 	identity *Identity,
 	req *Request,
 	passwordHash []byte,
+	passwordKeyVersion uint8,
 ) error {
 	err := u.userWriter.Create(dbCtx, user.Info{
-		ID:           identity.UserID,
-		ExternalID:   identity.ExternalID,
-		Username:     req.Username,
-		PasswordHash: passwordHash,
-		PhoneHash:    identity.PhoneHash,
-		State:        user.StateActive,
+		ID:                 identity.UserID,
+		ExternalID:         identity.ExternalID,
+		Username:           req.Username,
+		PasswordHash:       passwordHash,
+		PasswordKeyVersion: passwordKeyVersion,
+		PhoneHash:          identity.PhoneHash,
+		State:              user.StateActive,
 	})
 	if err == nil {
 		return nil
@@ -262,16 +275,17 @@ func (u *Usecase) createUserAndDevice(
 	req *Request,
 	deviceID device.ID,
 ) error {
-	passwordHash, err := u.passwordHasher.Hash(ctx, req.Password)
-	if err != nil {
-		return u.mapPasswordError(err)
-	}
-
 	return u.runTransaction(ctx, func(dbCtx context.Context) error {
-		err = u.createUser(dbCtx, identity, req, passwordHash)
+		passwordHash, passwordKeyVersion, err := u.passwordHasher.Hash(req.Password)
+		if err != nil {
+			return u.mapPasswordError(err)
+		}
+
+		err = u.createUser(dbCtx, identity, req, passwordHash, passwordKeyVersion)
 		if err != nil {
 			return err
 		}
+
 		return u.createDevice(dbCtx, identity.UserID, deviceID, req)
 	})
 }
@@ -280,17 +294,14 @@ func (u *Usecase) checkAndCreateDevice(
 	ctx context.Context,
 	identity *Identity,
 	req *Request,
-	storedUser *user.Info,
 	deviceID device.ID,
 ) (device.ID, error) {
-	err := u.verifyCredentials(ctx, storedUser, req, identity.PhoneHash)
-	if err != nil {
-		return 0, err
-	}
-
-	var existingDeviceID device.ID
+	var (
+		existingDeviceID device.ID
+		err              error
+	)
 	err = u.runTransaction(ctx, func(dbCtx context.Context) error {
-		existingDeviceID, err = u.lockAndCheck(dbCtx, identity.UserID, storedUser, req)
+		existingDeviceID, err = u.lockAndCheck(dbCtx, identity.UserID, req, identity.PhoneHash)
 		if err != nil || existingDeviceID != 0 {
 			return err
 		}
@@ -331,8 +342,8 @@ func (u *Usecase) runTransaction(
 func (u *Usecase) lockAndCheck(
 	dbCtx context.Context,
 	userID user.ID,
-	storedUser *user.Info,
 	req *Request,
+	phoneHash []byte,
 ) (device.ID, error) {
 	locked, err := u.userReader.Get(dbCtx, userID, true)
 	if err != nil {
@@ -342,12 +353,11 @@ func (u *Usecase) lockAndCheck(
 		return 0, ErrBusy
 	}
 
-	// The credentials changed after the verification. Therefore, the result of
-	// the verification is not valid.
-	if locked.Username != storedUser.Username ||
-		!bytes.Equal(locked.PasswordHash, storedUser.PasswordHash) ||
-		!bytes.Equal(locked.PhoneHash, storedUser.PhoneHash) {
-		return 0, ErrBusy
+	// The check uses the row that this transaction holds. Thus, the stored
+	// credentials cannot change between the check and the insert.
+	err = u.verifyCredentials(locked, req, phoneHash)
+	if err != nil {
+		return 0, err
 	}
 	if locked.State == user.StateLocked {
 		return 0, ErrUserLocked
@@ -432,21 +442,14 @@ func (u *Usecase) mapUnknownError(
 }
 
 // mapPasswordError converts an error of the password hasher to an error of
-// this use case. A wrong password and a password that is too long are client
-// errors. A busy hasher is a temporary error. The client can try again. Any
-// other error is a server error. mapPasswordError logs it and hides the cause
-// from the client.
+// this use case. A wrong credential is a client error. Any other error is a
+// server error. mapPasswordError logs it and hides the cause from the client.
+// The error of ErrPasswordKeyUnknown contains the key version, and not the hash
+// or the key.
 func (u *Usecase) mapPasswordError(err error) error {
-	switch {
-	case errors.Is(err, ErrPasswordMismatch),
-		errors.Is(err, ErrPasswordTooLong):
+	if errors.Is(err, ErrPasswordMismatch) {
 		return ErrRequestInvalid
-
-	case errors.Is(err, ErrPasswordHasherBusy):
-		return ErrBusy
-
-	default:
-		u.logger.Error("failed to hash or verify password", zap.Error(err))
-		return ErrInternal
 	}
+	u.logger.Error("failed to hash or verify password", zap.Error(err))
+	return ErrInternal
 }

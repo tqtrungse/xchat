@@ -38,13 +38,14 @@ func (w *Writer) Create(dbCtx context.Context, info user.Info) error {
 
 	err = db.(*gorm.DB).
 		Create(&User{
-			ID:               info.ID,
-			ExternalID:       info.ExternalID,
-			Username:         info.Username,
-			PasswordHash:     info.PasswordHash,
-			PhoneHash:        info.PhoneHash,
-			State:            info.State,
-			AllowSearchPhone: info.AllowSearchPhone,
+			ID:                 info.ID,
+			ExternalID:         info.ExternalID,
+			Username:           info.Username,
+			PasswordHash:       info.PasswordHash,
+			PasswordKeyVersion: info.PasswordKeyVersion,
+			PhoneHash:          info.PhoneHash,
+			State:              info.State,
+			AllowSearchPhone:   info.AllowSearchPhone,
 		}).
 		Error
 	if err == nil {

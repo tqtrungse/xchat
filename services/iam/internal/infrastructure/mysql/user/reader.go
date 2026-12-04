@@ -47,15 +47,16 @@ func (r *Reader) Get(dbCtx context.Context, userID user.ID, locking bool) (*user
 	}
 
 	return &user.Info{
-		ID:               record.ID,
-		ExternalID:       record.ExternalID,
-		Username:         record.Username,
-		PasswordHash:     record.PasswordHash,
-		PhoneHash:        record.PhoneHash,
-		State:            record.State,
-		AllowSearchPhone: record.AllowSearchPhone,
-		CreatedAt:        record.CreatedAt,
-		UpdatedAt:        record.UpdatedAt,
+		ID:                 record.ID,
+		ExternalID:         record.ExternalID,
+		Username:           record.Username,
+		PasswordHash:       record.PasswordHash,
+		PasswordKeyVersion: record.PasswordKeyVersion,
+		PhoneHash:          record.PhoneHash,
+		State:              record.State,
+		AllowSearchPhone:   record.AllowSearchPhone,
+		CreatedAt:          record.CreatedAt,
+		UpdatedAt:          record.UpdatedAt,
 	}, nil
 }
 

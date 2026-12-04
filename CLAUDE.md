@@ -57,7 +57,7 @@ IAM uses hexagonal layers under `services/iam/internal`:
 - `domain/{user,device}`: IDs, states, info types, and domain errors.
 - `application/device/<usecase>`: one package for each use case (`register`, `issueticket`). It contains `usecase.go`, `ports.go` (the interfaces that the use case needs), `payload.go` (easyjson request/response), and `errors.go`.
 - `adapter/http`: a gin HTTPS server. `route/` has one handler for each use case. The handler depends on a small interface of its use case (for example `DeviceTicketIssuer`), which is mocked in `route/mocks`. `route/handler.go` has the shared steps: `requireAuthenticatedUser`, `withTimeout`, `decodeRequestBody`, and `respondUsecaseFailure`. Each handler maps its use case's errors to a `usecaseFailure`. A response never contains the text of the error. Client rejections are counted in `reject.Stats[rejection.Reason]`.
-- `infrastructure/mysql`: GORM readers and writers that implement the ports. Their tests use `go-sqlmock`, not a real database. `infrastructure/crypto`: bcrypt, X25519, and the Ed25519 ticket signer.
+- `infrastructure/mysql`: GORM readers and writers that implement the ports. Their tests use `go-sqlmock`, not a real database. `infrastructure/crypto`: the keyed password hasher, X25519, and the Ed25519 ticket signer.
 - `cmd/bootstrap`: the manual dependency injection. `routes.go` `buildRoutes` builds each use case and its handler. To add a use case, wire it there and append its handler to the returned `[]iamhttp.Mounter`. All config is read and validated before the database opens.
 
 Database access pattern (`pkg/database/sql`):

@@ -6,6 +6,9 @@
 package bootstrap
 
 import (
+	"encoding/base64"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +19,16 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
+
+// writeHubDescriptor writes a valid hub descriptor to a temporary file and
+// gives its path.
+func writeHubDescriptor(t *testing.T) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "hub.json")
+	require.NoError(t, os.WriteFile(path, []byte(prettyDescriptor(t, "")), 0o600))
+	return path
+}
 
 // mapLoader is a config.Loader that reads strings and integers from a map. A
 // call to another method panics, because the embedded interface is nil.
@@ -64,12 +77,18 @@ func TestBuildRoutesFailsBeforeOpeningTheDatabase(t *testing.T) {
 		"INSTANCE_ID": "0",
 	}
 
-	// The secret holds a key ring with version 1 and a Base64 Ed25519 seed of 32
-	// zero bytes. It is a test value only.
-	validKeyRing := "1:" + strings.Repeat("A", 43) + "="
+	// The ticket signing secret holds a key ring with version 1 and a Base64
+	// Ed25519 seed of 32 zero bytes. The pepper secret holds version 1 with 32 zero
+	// bytes. They are test values only.
+	validTicketSigningKeys := "1:" + strings.Repeat("A", 43) + "="
+	validPasswordPeppers := "1:" + base64.StdEncoding.EncodeToString(make([]byte, 32))
 	ticketSigning := map[string]string{
 		"TICKET_SIGNING_KEY_ID":    "1",
 		"TICKET_SIGNING_SECRET_ID": testTicketSigningSecretID,
+	}
+	passwordPeppers := map[string]string{
+		"PASSWORD_PEPPER_CURRENT":   "1",
+		"PASSWORD_PEPPER_SECRET_ID": testPasswordPepperSecretID,
 	}
 
 	merge := func(parts ...map[string]string) map[string]string {
@@ -83,11 +102,12 @@ func TestBuildRoutesFailsBeforeOpeningTheDatabase(t *testing.T) {
 	}
 
 	for _, test := range []struct {
-		name        string
-		values      map[string]string
-		expectRead  bool
-		secretValue string
-		wantErr     string
+		name   string
+		values map[string]string
+		// secrets holds the value of each secret that the test expects a read
+		// for, by secret ID.
+		secrets map[string]string
+		wantErr string
 	}{
 		{
 			name:    "missing database config",
@@ -120,18 +140,48 @@ func TestBuildRoutesFailsBeforeOpeningTheDatabase(t *testing.T) {
 			wantErr: "TICKET_SIGNING_SECRET_ID is required",
 		},
 		{
-			name:        "invalid ticket signing key ring",
-			values:      merge(database, machine, ticketSigning),
-			expectRead:  true,
-			secretValue: "1:not-base64",
-			wantErr:     "decode ticket signing seed",
+			name:    "invalid ticket signing key ring",
+			values:  merge(database, machine, ticketSigning),
+			secrets: map[string]string{testTicketSigningSecretID: "1:not-base64"},
+			wantErr: "decode ticket signing seed",
 		},
 		{
-			name:        "missing hub descriptor file",
-			values:      merge(database, machine, ticketSigning),
-			expectRead:  true,
-			secretValue: validKeyRing,
-			wantErr:     "HUB_NOISE_DESCRIPTOR_FILE is required",
+			name:    "missing hub descriptor file",
+			values:  merge(database, machine, ticketSigning),
+			secrets: map[string]string{testTicketSigningSecretID: validTicketSigningKeys},
+			wantErr: "HUB_NOISE_DESCRIPTOR_FILE is required",
+		},
+		{
+			name: "missing password pepper secret ID",
+			values: merge(database, machine, ticketSigning, map[string]string{
+				"HUB_NOISE_DESCRIPTOR_FILE": writeHubDescriptor(t),
+				"PASSWORD_PEPPER_CURRENT":   "1",
+			}),
+			secrets: map[string]string{testTicketSigningSecretID: validTicketSigningKeys},
+			wantErr: "PASSWORD_PEPPER_SECRET_ID is required",
+		},
+		{
+			name: "invalid password pepper",
+			values: merge(database, machine, ticketSigning, passwordPeppers, map[string]string{
+				"HUB_NOISE_DESCRIPTOR_FILE": writeHubDescriptor(t),
+			}),
+			secrets: map[string]string{
+				testTicketSigningSecretID:  validTicketSigningKeys,
+				testPasswordPepperSecretID: "1:" + base64.StdEncoding.EncodeToString(make([]byte, 31)),
+			},
+			wantErr: "has fewer than 32 bytes",
+		},
+		{
+			name: "current password pepper is absent",
+			values: merge(database, machine, ticketSigning, passwordPeppers, map[string]string{
+				"HUB_NOISE_DESCRIPTOR_FILE": writeHubDescriptor(t),
+				"PASSWORD_PEPPER_CURRENT":   "2",
+			}),
+			secrets: map[string]string{
+				testTicketSigningSecretID:  validTicketSigningKeys,
+				testPasswordPepperSecretID: validPasswordPeppers,
+			},
+			wantErr: "PASSWORD_PEPPER_CURRENT version 2",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -141,10 +191,8 @@ func TestBuildRoutesFailsBeforeOpeningTheDatabase(t *testing.T) {
 			// cases that fail earlier also check that no secret read happens.
 			controller := gomock.NewController(t)
 			reader := secretmocks.NewMockReader(controller)
-			if test.expectRead {
-				reader.EXPECT().
-					Read(gomock.Any(), testTicketSigningSecretID).
-					Return(test.secretValue, nil)
+			for secretID, value := range test.secrets {
+				reader.EXPECT().Read(gomock.Any(), secretID).Return(value, nil)
 			}
 
 			routes, closeFn, err := buildRoutes(

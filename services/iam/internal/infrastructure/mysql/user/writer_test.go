@@ -44,10 +44,12 @@ func Test_UserWriter_Create(t *testing.T) {
 	passwordHash := make([]byte, 255)
 	_, _ = rand.Read(passwordHash)
 
+	passwordKeyVersion := uint8(2)
+
 	phoneHash := make([]byte, 16)
 	_, _ = rand.Read(phoneHash)
 
-	insertQuery := "INSERT INTO `users` (`id`,`external_id`,`username`,`password_hash`,`phone_hash`,`state`,`allow_search_phone`) VALUES (?,?,?,?,?,?,?)"
+	insertQuery := "INSERT INTO `users` (`id`,`external_id`,`username`,`password_hash`,`password_key_version`,`phone_hash`,`state`,`allow_search_phone`) VALUES (?,?,?,?,?,?,?,?)"
 	query := fmt.Sprintf("^%s$", regexp.QuoteMeta(insertQuery))
 
 	testCases := map[string]testcase{
@@ -60,6 +62,7 @@ func Test_UserWriter_Create(t *testing.T) {
 						"sms|123456789",
 						"username",
 						passwordHash,
+						passwordKeyVersion,
 						phoneHash,
 						user.StateActive,
 						true,
@@ -67,13 +70,14 @@ func Test_UserWriter_Create(t *testing.T) {
 					WillReturnResult(sqlmock.NewResult(123, 1))
 			},
 			args: user.Info{
-				ID:               user.ID(11),
-				Username:         "username",
-				ExternalID:       "sms|123456789",
-				PasswordHash:     passwordHash,
-				PhoneHash:        phoneHash,
-				State:            user.StateActive,
-				AllowSearchPhone: true,
+				ID:                 user.ID(11),
+				Username:           "username",
+				ExternalID:         "sms|123456789",
+				PasswordHash:       passwordHash,
+				PasswordKeyVersion: passwordKeyVersion,
+				PhoneHash:          phoneHash,
+				State:              user.StateActive,
+				AllowSearchPhone:   true,
 			},
 			wantErr: false,
 		},
@@ -86,6 +90,7 @@ func Test_UserWriter_Create(t *testing.T) {
 						"sms|123456789",
 						"username",
 						passwordHash,
+						passwordKeyVersion,
 						phoneHash,
 						user.StateActive,
 						false,
@@ -93,12 +98,13 @@ func Test_UserWriter_Create(t *testing.T) {
 					WillReturnError(errors.New("expected error"))
 			},
 			args: user.Info{
-				ID:           user.ID(11),
-				ExternalID:   "sms|123456789",
-				Username:     "username",
-				PasswordHash: passwordHash,
-				PhoneHash:    phoneHash,
-				State:        user.StateActive,
+				ID:                 user.ID(11),
+				ExternalID:         "sms|123456789",
+				Username:           "username",
+				PasswordHash:       passwordHash,
+				PasswordKeyVersion: passwordKeyVersion,
+				PhoneHash:          phoneHash,
+				State:              user.StateActive,
 			},
 			wantErr: true,
 		},
@@ -111,6 +117,7 @@ func Test_UserWriter_Create(t *testing.T) {
 						"sms|123456789",
 						"username",
 						passwordHash,
+						passwordKeyVersion,
 						phoneHash,
 						user.StateActive,
 						false,
@@ -118,12 +125,13 @@ func Test_UserWriter_Create(t *testing.T) {
 					WillReturnError(&sql.DuplicateKeyError{Key: "PRIMARY"})
 			},
 			args: user.Info{
-				ID:           user.ID(11),
-				ExternalID:   "sms|123456789",
-				Username:     "username",
-				PasswordHash: passwordHash,
-				PhoneHash:    phoneHash,
-				State:        user.StateActive,
+				ID:                 user.ID(11),
+				ExternalID:         "sms|123456789",
+				Username:           "username",
+				PasswordHash:       passwordHash,
+				PasswordKeyVersion: passwordKeyVersion,
+				PhoneHash:          phoneHash,
+				State:              user.StateActive,
 			},
 			wantErr:   true,
 			wantErrIs: user.ErrAlreadyExists,
@@ -137,6 +145,7 @@ func Test_UserWriter_Create(t *testing.T) {
 						"sms|123456789",
 						"username",
 						passwordHash,
+						passwordKeyVersion,
 						phoneHash,
 						user.StateActive,
 						false,
@@ -144,12 +153,13 @@ func Test_UserWriter_Create(t *testing.T) {
 					WillReturnError(&sql.DuplicateKeyError{Key: "unique_index_users_on_username"})
 			},
 			args: user.Info{
-				ID:           user.ID(11),
-				ExternalID:   "sms|123456789",
-				Username:     "username",
-				PasswordHash: passwordHash,
-				PhoneHash:    phoneHash,
-				State:        user.StateActive,
+				ID:                 user.ID(11),
+				ExternalID:         "sms|123456789",
+				Username:           "username",
+				PasswordHash:       passwordHash,
+				PasswordKeyVersion: passwordKeyVersion,
+				PhoneHash:          phoneHash,
+				State:              user.StateActive,
 			},
 			wantErr:   true,
 			wantErrIs: user.ErrUsernameConflict,
@@ -163,6 +173,7 @@ func Test_UserWriter_Create(t *testing.T) {
 						"sms|123456789",
 						"username",
 						passwordHash,
+						passwordKeyVersion,
 						phoneHash,
 						user.StateActive,
 						false,
@@ -170,12 +181,13 @@ func Test_UserWriter_Create(t *testing.T) {
 					WillReturnError(&sql.DuplicateKeyError{Key: "unique_index_users_on_phone_hash"})
 			},
 			args: user.Info{
-				ID:           user.ID(11),
-				ExternalID:   "sms|123456789",
-				Username:     "username",
-				PasswordHash: passwordHash,
-				PhoneHash:    phoneHash,
-				State:        user.StateActive,
+				ID:                 user.ID(11),
+				ExternalID:         "sms|123456789",
+				Username:           "username",
+				PasswordHash:       passwordHash,
+				PasswordKeyVersion: passwordKeyVersion,
+				PhoneHash:          phoneHash,
+				State:              user.StateActive,
 			},
 			wantErr:   true,
 			wantErrIs: user.ErrPhoneConflict,
@@ -189,6 +201,7 @@ func Test_UserWriter_Create(t *testing.T) {
 						"sms|123456789",
 						"username",
 						passwordHash,
+						passwordKeyVersion,
 						phoneHash,
 						user.StateActive,
 						false,
@@ -196,12 +209,13 @@ func Test_UserWriter_Create(t *testing.T) {
 					WillReturnError(&sql.DuplicateKeyError{Key: "unique_index_users_on_other"})
 			},
 			args: user.Info{
-				ID:           user.ID(11),
-				ExternalID:   "sms|123456789",
-				Username:     "username",
-				PasswordHash: passwordHash,
-				PhoneHash:    phoneHash,
-				State:        user.StateActive,
+				ID:                 user.ID(11),
+				ExternalID:         "sms|123456789",
+				Username:           "username",
+				PasswordHash:       passwordHash,
+				PasswordKeyVersion: passwordKeyVersion,
+				PhoneHash:          phoneHash,
+				State:              user.StateActive,
 			},
 			wantErr: true,
 			wantNotErrIs: []error{

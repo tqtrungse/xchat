@@ -17,15 +17,12 @@ type KeyDeriver interface {
 }
 
 type PasswordHasher interface {
-	// Hash returns ErrPasswordTooLong if password is longer than the hasher
-	// accepts. It returns ErrPasswordHasherBusy if ctx ends before the hasher
-	// has free capacity.
-	Hash(ctx context.Context, password []byte) ([]byte, error)
-	// Verify returns ErrPasswordMismatch if password does not match hash. It
-	// returns ErrPasswordTooLong if password is longer than the hasher accepts.
-	// It returns ErrPasswordHasherBusy if ctx ends before the hasher has free
-	// capacity.
-	Verify(ctx context.Context, password []byte, hash []byte) error
+	// Hash returns the keyed hash of credential and the version of the key.
+	Hash(credential []byte) (hash []byte, version uint8, err error)
+
+	// Verify returns ErrPasswordMismatch if credential does not match hash. It
+	// returns ErrPasswordKeyUnknown if the key of version is not configured.
+	Verify(credential, hash []byte, version uint8) error
 }
 
 type UserReader interface {

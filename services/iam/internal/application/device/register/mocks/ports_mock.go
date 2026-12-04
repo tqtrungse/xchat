@@ -81,32 +81,33 @@ func (m *MockPasswordHasher) EXPECT() *MockPasswordHasherMockRecorder {
 }
 
 // Hash mocks base method.
-func (m *MockPasswordHasher) Hash(ctx context.Context, password []byte) ([]byte, error) {
+func (m *MockPasswordHasher) Hash(credential []byte) ([]byte, uint8, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Hash", ctx, password)
+	ret := m.ctrl.Call(m, "Hash", credential)
 	ret0, _ := ret[0].([]byte)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
+	ret1, _ := ret[1].(uint8)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
 }
 
 // Hash indicates an expected call of Hash.
-func (mr *MockPasswordHasherMockRecorder) Hash(ctx, password any) *gomock.Call {
+func (mr *MockPasswordHasherMockRecorder) Hash(credential any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Hash", reflect.TypeOf((*MockPasswordHasher)(nil).Hash), ctx, password)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Hash", reflect.TypeOf((*MockPasswordHasher)(nil).Hash), credential)
 }
 
 // Verify mocks base method.
-func (m *MockPasswordHasher) Verify(ctx context.Context, password, hash []byte) error {
+func (m *MockPasswordHasher) Verify(credential, hash []byte, version uint8) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Verify", ctx, password, hash)
+	ret := m.ctrl.Call(m, "Verify", credential, hash, version)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // Verify indicates an expected call of Verify.
-func (mr *MockPasswordHasherMockRecorder) Verify(ctx, password, hash any) *gomock.Call {
+func (mr *MockPasswordHasherMockRecorder) Verify(credential, hash, version any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Verify", reflect.TypeOf((*MockPasswordHasher)(nil).Verify), ctx, password, hash)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Verify", reflect.TypeOf((*MockPasswordHasher)(nil).Verify), credential, hash, version)
 }
 
 // MockUserReader is a mock of UserReader interface.
