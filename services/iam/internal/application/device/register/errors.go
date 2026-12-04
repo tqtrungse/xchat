@@ -22,7 +22,7 @@ var (
 // The PasswordHasher port returns these errors to the use case. They are not
 // errors of the use case. mapPasswordError converts them.
 var (
-	// ErrPasswordMismatch means that the password does not match the stored
+	// ErrPasswordMismatch means that the credential does not match the stored
 	// hash.
 	ErrPasswordMismatch = errors.New("password does not match")
 
@@ -33,4 +33,8 @@ var (
 	// ErrPasswordTooLong means that the password is longer than the hasher
 	// accepts. It is an error of the client.
 	ErrPasswordTooLong = errors.New("password is too long")
+
+	// ErrPasswordKeyUnknown means that no configured key has the version of a
+	// stored hash.
+	ErrPasswordKeyUnknown = errors.New("password key version is not configured")
 )
