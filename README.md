@@ -14,6 +14,7 @@ pkg/                 one Go module for each folder:
   cpu/               module xchat/pkg/cpu
   database/          module xchat/pkg/database: SQL client and GORM helpers
   generator/         module xchat/pkg/generator
+  httpx/             module xchat/pkg/httpx: gin helpers for responses and claims
   jitter/            module xchat/pkg/jitter
   jwt/               module xchat/pkg/jwt
   k8s/               module xchat/pkg/k8s

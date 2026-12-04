@@ -12,9 +12,10 @@ import (
 	"net/http"
 	"time"
 
-	"xchat/services/iam/internal/adapter/http/httpx"
+	"xchat/services/iam/internal/adapter/http/claims"
 	"xchat/services/iam/internal/adapter/http/rejection"
 
+	"xchat/pkg/httpx"
 	"xchat/pkg/log"
 	slicepool "xchat/pkg/pool/slice"
 	"xchat/pkg/reject"
@@ -35,7 +36,7 @@ func requireAuthenticatedUser(
 	c *gin.Context,
 	rejections *reject.Stats[rejection.Reason],
 ) (uint64, string, bool) {
-	userID, userExternalID, authenticated := httpx.AuthenticatedUserID(c)
+	userID, userExternalID, authenticated := claims.AuthenticatedUserID(c)
 	if !authenticated {
 		rejections.Record(rejection.AuthToken, httpx.ErrAuthVerify)
 		httpx.RespondInvalidToken(c)
@@ -58,7 +59,7 @@ func requirePhoneHash(
 	c *gin.Context,
 	rejections *reject.Stats[rejection.Reason],
 ) ([]byte, bool) {
-	phoneHash := httpx.AuthenticatedPhoneHash(c)
+	phoneHash := claims.AuthenticatedPhoneHash(c)
 	if len(phoneHash) == 0 {
 		rejections.Record(rejection.AuthToken, httpx.ErrAuthVerify)
 		httpx.RespondInvalidToken(c)
@@ -105,8 +106,8 @@ func decodeRequestBody(
 	switch {
 	case err == nil:
 		// The body filled the buffer, so it has more than maxBodyBytes bytes.
-		rejections.Record(rejection.RequestBody, httpx.ErrBodyTooLarge)
-		httpx.RespondError(c, http.StatusRequestEntityTooLarge, "request_too_large", httpx.ErrBodyTooLarge.Error())
+		rejections.Record(rejection.RequestBody, errBodyTooLarge)
+		httpx.RespondError(c, http.StatusRequestEntityTooLarge, "request_too_large", errBodyTooLarge.Error())
 		return false
 
 	case errors.Is(err, io.EOF),
@@ -123,8 +124,8 @@ func decodeRequestBody(
 
 	// The read or the decoding failed. Decoder errors can contain request
 	// values; record only the rejection category.
-	rejections.Record(rejection.RequestBody, httpx.ErrBodyInvalid)
-	httpx.RespondError(c, http.StatusBadRequest, "invalid_request_body", httpx.ErrBodyInvalid.Error())
+	rejections.Record(rejection.RequestBody, errBodyInvalid)
+	httpx.RespondError(c, http.StatusBadRequest, "invalid_request_body", errBodyInvalid.Error())
 	return false
 }
 

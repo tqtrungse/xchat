@@ -10,9 +10,9 @@ import (
 	"net/http"
 	"strings"
 
-	"xchat/services/iam/internal/adapter/http/httpx"
 	"xchat/services/iam/internal/adapter/http/rejection"
 
+	"xchat/pkg/httpx"
 	"xchat/pkg/jwt"
 
 	"github.com/gin-gonic/gin"

@@ -3,13 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package httpx
+package claims
 
 import (
 	"encoding/json"
 	"net/http/httptest"
 	"testing"
 
+	"xchat/pkg/httpx"
 	"xchat/pkg/jwt"
 
 	"github.com/gin-gonic/gin"
@@ -23,7 +24,7 @@ func TestClaimsDecodePhoneHash(t *testing.T) {
 	// base64. The value is 16 bytes: 0x01 to 0x10.
 	const payload = `{"user_id": "42", "phone_hash": "AQIDBAUGBwgJCgsMDQ4PEA=="}`
 
-	var claims Claims
+	var claims Info
 	require.NoError(t, json.Unmarshal([]byte(payload), &claims))
 
 	require.Equal(t, "42", claims.UserID)
@@ -37,21 +38,21 @@ func TestAuthenticatedPhoneHash(t *testing.T) {
 
 	for _, test := range []struct {
 		name   string
-		claims *jwt.ExtClaims[Claims]
+		claims *jwt.ExtClaims[Info]
 		want   []byte
 	}{
 		{
 			name: "claims without a phone hash",
-			claims: &jwt.ExtClaims[Claims]{
-				Extension: Claims{
+			claims: &jwt.ExtClaims[Info]{
+				Extension: Info{
 					UserID: "42",
 				},
 			},
 		},
 		{
 			name: "claims with a phone hash",
-			claims: &jwt.ExtClaims[Claims]{
-				Extension: Claims{
+			claims: &jwt.ExtClaims[Info]{
+				Extension: Info{
 					UserID:    "42",
 					PhoneHash: phoneHash,
 				},
@@ -67,7 +68,7 @@ func TestAuthenticatedPhoneHash(t *testing.T) {
 
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			if test.claims != nil {
-				SetClaims(c, test.claims)
+				httpx.SetClaims(c, test.claims)
 			}
 
 			require.Equal(t, test.want, AuthenticatedPhoneHash(c))

@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"xchat/services/iam/internal/adapter/http/httpx"
 	"xchat/services/iam/internal/adapter/http/rejection"
 
 	"xchat/pkg/jwt"
@@ -45,13 +44,13 @@ var testPhoneHash = []byte("phone-hash-16-by")
 
 // testToken gives a verified token with testSubject in the "sub" claim, and
 // userID and testPhoneHash in the ext claim.
-func testToken(userID string) *jwt.ExtClaims[httpx.Claims] {
+func testToken(userID string) *jwt.ExtClaims[claims.Info] {
 	return testTokenWithSubject(userID, testSubject)
 }
 
 // testTokenWithPhoneHash gives a token like testToken, but with phoneHash in the
 // ext claim. A nil or empty phoneHash gives a token without a phone hash.
-func testTokenWithPhoneHash(userID string, phoneHash []byte) *jwt.ExtClaims[httpx.Claims] {
+func testTokenWithPhoneHash(userID string, phoneHash []byte) *jwt.ExtClaims[claims.Info] {
 	claims := testToken(userID)
 	claims.Extension.PhoneHash = phoneHash
 	return claims
@@ -59,9 +58,9 @@ func testTokenWithPhoneHash(userID string, phoneHash []byte) *jwt.ExtClaims[http
 
 // testTokenWithSubject gives a verified token with subject in the "sub" claim,
 // and userID and testPhoneHash in the ext claim.
-func testTokenWithSubject(userID string, subject string) *jwt.ExtClaims[httpx.Claims] {
-	claims := &jwt.ExtClaims[httpx.Claims]{
-		Extension: httpx.Claims{
+func testTokenWithSubject(userID string, subject string) *jwt.ExtClaims[claims.Info] {
+	claims := &jwt.ExtClaims[claims.Info]{
+		Extension: claims.Info{
 			UserID:    userID,
 			PhoneHash: testPhoneHash,
 		},

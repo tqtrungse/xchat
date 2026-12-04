@@ -11,12 +11,20 @@ import (
 	nethttp "net/http"
 	"net/http/httptest"
 	"testing"
-	"xchat/services/iam/internal/application/device/register"
 
 	"github.com/gin-gonic/gin"
 	"github.com/mailru/easyjson/jwriter"
 	"github.com/stretchr/testify/require"
 )
+
+// testResponse is an easyjson.Marshaler that writes {"id":"<id>"}.
+type testResponse struct{ id string }
+
+func (r testResponse) MarshalEasyJSON(w *jwriter.Writer) {
+	w.RawString(`{"id":`)
+	w.String(r.id)
+	w.RawByte('}')
+}
 
 // failingMarshaler is an easyjson.Marshaler whose encoding fails.
 type failingMarshaler struct{ err error }
@@ -39,11 +47,11 @@ func TestRespondSuccess(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 
-	err := RespondSuccess(c, nethttp.StatusCreated, &register.Response{DeviceID: "abc"})
+	err := RespondSuccess(c, nethttp.StatusCreated, testResponse{id: "abc"})
 
 	require.NoError(t, err)
 	require.Equal(t, nethttp.StatusCreated, recorder.Code)
-	require.JSONEq(t, `{"device_id":"abc"}`, recorder.Body.String())
+	require.JSONEq(t, `{"id":"abc"}`, recorder.Body.String())
 	require.Equal(t, ContentTypeJSON, recorder.Header().Get("Content-Type"))
 	require.Equal(t, fmt.Sprint(recorder.Body.Len()), recorder.Header().Get("Content-Length"))
 	require.Empty(t, c.Errors)
@@ -135,10 +143,30 @@ func TestRespondSuccessWriteFailure(t *testing.T) {
 	cause := errors.New("broken pipe")
 	c.Writer = failingWriter{ResponseWriter: c.Writer, err: cause}
 
-	err := RespondSuccess(c, nethttp.StatusCreated, &register.Response{DeviceID: "abc"})
+	err := RespondSuccess(c, nethttp.StatusCreated, testResponse{id: "abc"})
 
 	require.ErrorIs(t, err, cause, "the caller must see the write error")
 	require.NotErrorIs(t, err, ErrEncode, "a failed write is not an encoding error")
 	require.Len(t, c.Errors, 1)
 	require.ErrorIs(t, c.Errors.Last().Err, cause)
+}
+
+func TestRespondInvalidToken(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	SetRealm(c, "iam")
+
+	RespondInvalidToken(c)
+
+	require.True(t, c.IsAborted(), "the next handlers must not run")
+	require.Equal(t, nethttp.StatusUnauthorized, recorder.Code)
+	require.JSONEq(t, `{"error":"invalid_token","error_description":"failed to verify token"}`, recorder.Body.String())
+	require.Equal(t, ContentTypeJSON, recorder.Header().Get("Content-Type"))
+	require.Equal(
+		t,
+		`Bearer realm="iam", error="invalid_token", error_description="failed to verify token"`,
+		recorder.Header().Get("WWW-Authenticate"),
+	)
 }

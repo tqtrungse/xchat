@@ -24,9 +24,10 @@ import (
 	"testing"
 	"time"
 
-	"xchat/services/iam/internal/adapter/http/httpx"
+	"xchat/services/iam/internal/adapter/http/claims"
 	"xchat/services/iam/internal/adapter/http/rejection"
 
+	"xchat/pkg/httpx"
 	"xchat/pkg/jwt"
 	"xchat/pkg/jwt/mocks"
 	"xchat/pkg/log"
@@ -157,7 +158,7 @@ func TestServerServesHTTPS(t *testing.T) {
 }
 
 func TestAuthenticate(t *testing.T) {
-	validClaims := &jwt.ExtClaims[httpx.Claims]{
+	validClaims := &jwt.ExtClaims[claims.Info]{
 		StdClaims: jwt.StdClaims{
 			Scope: "read",
 		},
@@ -168,7 +169,7 @@ func TestAuthenticate(t *testing.T) {
 		setHeader     bool
 		authorization string
 		verifyToken   string
-		verifyClaims  *jwt.ExtClaims[httpx.Claims]
+		verifyClaims  *jwt.ExtClaims[claims.Info]
 		verifyError   error
 		wantStatus    int
 		wantHeader    string
@@ -243,10 +244,10 @@ func TestAuthenticate(t *testing.T) {
 			server := newTestServer(t, auth)
 
 			handlerCalled := false
-			var handlerClaims *jwt.ExtClaims[httpx.Claims]
+			var handlerClaims *jwt.ExtClaims[claims.Info]
 			server.APIGroup().GET("/ping", func(c *gin.Context) {
 				handlerCalled = true
-				claims, exists := httpx.ClaimsFromContext(c)
+				claims, exists := httpx.ClaimsFromContext[*jwt.ExtClaims[claims.Info]](c)
 				require.True(t, exists)
 				handlerClaims = claims
 				c.Status(nethttp.StatusNoContent)
@@ -313,7 +314,7 @@ func TestRequestLoggerWritesEntry(t *testing.T) {
 	rejections := reject.New[rejection.Reason](logger, time.Hour, rejection.Names())
 
 	auth := newMockAuth(t)
-	auth.EXPECT().Verify("good-token").Return(&jwt.ExtClaims[httpx.Claims]{}, nil)
+	auth.EXPECT().Verify("good-token").Return(&jwt.ExtClaims[claims.Info]{}, nil)
 
 	server, err := buildServer(testServerConfig(), auth, logger, rejections)
 	require.NoError(t, err)
@@ -342,7 +343,7 @@ func TestRecoverPanicWritesEntry(t *testing.T) {
 	rejections := reject.New[rejection.Reason](logger, time.Hour, rejection.Names())
 
 	auth := newMockAuth(t)
-	auth.EXPECT().Verify("good-token").Return(&jwt.ExtClaims[httpx.Claims]{}, nil)
+	auth.EXPECT().Verify("good-token").Return(&jwt.ExtClaims[claims.Info]{}, nil)
 
 	server, err := buildServer(testServerConfig(), auth, logger, rejections)
 	require.NoError(t, err)
@@ -562,9 +563,9 @@ func writeTestCertificate(t *testing.T) (string, string) {
 	return certFile, keyFile
 }
 
-func newMockAuth(t *testing.T) *mocks.MockAuth[httpx.Claims] {
+func newMockAuth(t *testing.T) *mocks.MockAuth[claims.Info] {
 	t.Helper()
-	return mocks.NewMockAuth[httpx.Claims](gomock.NewController(t))
+	return mocks.NewMockAuth[claims.Info](gomock.NewController(t))
 }
 
 func newTestDeps(t *testing.T) (*log.Logger, *reject.Stats[rejection.Reason]) {
@@ -576,12 +577,12 @@ func newTestDeps(t *testing.T) (*log.Logger, *reject.Stats[rejection.Reason]) {
 	return logger, reject.New[rejection.Reason](logger, time.Hour, rejection.Names())
 }
 
-func newTestServer(t *testing.T, auth jwt.Auth[httpx.Claims]) *Server {
+func newTestServer(t *testing.T, auth jwt.Auth[claims.Info]) *Server {
 	t.Helper()
 	return newTestServerWithConfig(t, testServerConfig(), auth)
 }
 
-func newTestServerWithConfig(t *testing.T, config Config, auth jwt.Auth[httpx.Claims]) *Server {
+func newTestServerWithConfig(t *testing.T, config Config, auth jwt.Auth[claims.Info]) *Server {
 	t.Helper()
 
 	logger, rejections := newTestDeps(t)
@@ -600,7 +601,7 @@ func (m *stubMounter) Mount(group *gin.RouterGroup) {
 	m.mounts++
 	m.group = group
 	group.GET("/stub", func(c *gin.Context) {
-		claims, ok := httpx.ClaimsFromContext(c)
+		claims, ok := httpx.ClaimsFromContext[*jwt.ExtClaims[claims.Info]](c)
 		if !ok || claims == nil {
 			c.Status(nethttp.StatusInternalServerError)
 			return
@@ -617,7 +618,7 @@ func TestNewServerRejectsNilRoute(t *testing.T) {
 
 func TestServerMountsRoutesBehindAuthentication(t *testing.T) {
 	auth := newMockAuth(t)
-	auth.EXPECT().Verify("good-token").Return(&jwt.ExtClaims[httpx.Claims]{Extension: httpx.Claims{UserID: "42"}}, nil)
+	auth.EXPECT().Verify("good-token").Return(&jwt.ExtClaims[claims.Info]{Extension: claims.Info{UserID: "42"}}, nil)
 
 	logger, rejections := newTestDeps(t)
 	route := &stubMounter{}
@@ -662,7 +663,7 @@ func TestServerAttachesRealmForRoutes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			auth := newMockAuth(t)
-			auth.EXPECT().Verify("good-token").Return(&jwt.ExtClaims[httpx.Claims]{Extension: httpx.Claims{UserID: "42"}}, nil)
+			auth.EXPECT().Verify("good-token").Return(&jwt.ExtClaims[claims.Info]{Extension: claims.Info{UserID: "42"}}, nil)
 
 			config := testServerConfig()
 			config.BearerRealm = tc.realm

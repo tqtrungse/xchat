@@ -3,19 +3,20 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package httpx
+package claims
 
 import (
 	"strconv"
 
+	"xchat/pkg/httpx"
 	"xchat/pkg/jwt"
 
 	"github.com/gin-gonic/gin"
 )
 
-// Claims holds the private claims of IAM. The identity provider puts them in
+// Info holds the private claims of IAM. The identity provider puts them in
 // the "ext" claim of the access token.
-type Claims struct {
+type Info struct {
 	// UserID is the ID of the user in IAM. The identity provider adds it.
 	UserID string `json:"user_id"`
 
@@ -25,40 +26,12 @@ type Claims struct {
 	PhoneHash []byte `json:"phone_hash"`
 }
 
-type contextKey uint8
-
-const (
-	claimsContextKey contextKey = iota
-	realmContextKey
-)
-
-// SetClaims attaches the claims of the verified token to the request. The
-// authentication middleware calls it.
-func SetClaims(c *gin.Context, claims *jwt.ExtClaims[Claims]) {
-	c.Set(claimsContextKey, claims)
-}
-
-// ClaimsFromContext gives the claims that the authentication middleware
-// attached to the request. The second result is false if the middleware did not
-// run.
-//
-// Do not read the claims with c.Value. For a key that is not a string, c.Value
-// reads the context of the request, and not the values of c.Set.
-func ClaimsFromContext(c *gin.Context) (*jwt.ExtClaims[Claims], bool) {
-	value, exists := c.Get(claimsContextKey)
-	if !exists {
-		return nil, false
-	}
-	claims, exists := value.(*jwt.ExtClaims[Claims])
-	return claims, exists
-}
-
 // AuthenticatedPhoneHash gives the phone hash in the claims that the
 // authentication middleware attached to the request. It returns nil if the
 // claims are missing or have no phone hash. The caller must not change the
 // result, because the claims keep it.
 func AuthenticatedPhoneHash(c *gin.Context) []byte {
-	claims, exists := ClaimsFromContext(c)
+	claims, exists := httpx.ClaimsFromContext[*jwt.ExtClaims[Info]](c)
 	if !exists || claims == nil {
 		return nil
 	}
@@ -68,12 +41,12 @@ func AuthenticatedPhoneHash(c *gin.Context) []byte {
 // AuthenticatedUserID gives the numeric ID of the user and the "sub" claim of
 // the token. ok is false if the claims are missing, if the subject is empty,
 // or if the ID is empty, is not a number, or is zero. A handler answers that
-// case with RespondInvalidToken.
+// case with RespondInvalidToken of xchat/pkg/httpx.
 //
 // The ID is parsed as a number so that alternate spellings such as "42" and
 // "042" are the same user. Otherwise, they could create separate quotas.
 func AuthenticatedUserID(c *gin.Context) (userID uint64, userExternalID string, ok bool) {
-	claims, ok := ClaimsFromContext(c)
+	claims, ok := httpx.ClaimsFromContext[*jwt.ExtClaims[Info]](c)
 	if !ok || claims == nil || claims.Extension.UserID == "" || claims.Subject == "" {
 		return 0, "", false
 	}

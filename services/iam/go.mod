@@ -8,6 +8,7 @@ require (
 	xchat/pkg/config v0.0.0
 	xchat/pkg/database v0.0.0
 	xchat/pkg/generator v0.0.0
+	xchat/pkg/httpx v0.0.0
 	xchat/pkg/jwt v0.0.0
 	xchat/pkg/k8s v0.0.0
 	xchat/pkg/log v0.0.0
@@ -24,6 +25,7 @@ replace (
 	xchat/pkg/cpu => ../../pkg/cpu
 	xchat/pkg/database => ../../pkg/database
 	xchat/pkg/generator => ../../pkg/generator
+	xchat/pkg/httpx => ../../pkg/httpx
 	xchat/pkg/jitter => ../../pkg/jitter
 	xchat/pkg/jwt => ../../pkg/jwt
 	xchat/pkg/k8s => ../../pkg/k8s

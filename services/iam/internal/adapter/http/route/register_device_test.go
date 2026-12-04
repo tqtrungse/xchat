@@ -21,11 +21,12 @@ import (
 	"testing/iotest"
 	"time"
 
-	"xchat/services/iam/internal/adapter/http/httpx"
+	"xchat/services/iam/internal/adapter/http/claims"
 	"xchat/services/iam/internal/adapter/http/rejection"
 	"xchat/services/iam/internal/adapter/http/route/mocks"
 	"xchat/services/iam/internal/application/device/register"
 
+	"xchat/pkg/httpx"
 	"xchat/pkg/jwt"
 	"xchat/pkg/log"
 	slicepool "xchat/pkg/pool/slice"
@@ -152,7 +153,7 @@ type registerDeviceFixture struct {
 // middleware runs after the one that sets the claims, and before the handler.
 func newRegisterDeviceFixture(
 	t *testing.T,
-	claims *jwt.ExtClaims[httpx.Claims],
+	claims *jwt.ExtClaims[claims.Info],
 	middleware ...gin.HandlerFunc,
 ) *registerDeviceFixture {
 	t.Helper()
@@ -164,7 +165,7 @@ func newRegisterDeviceFixture(
 func newRegisterDeviceFixtureWithTimeout(
 	t *testing.T,
 	timeout time.Duration,
-	claims *jwt.ExtClaims[httpx.Claims],
+	claims *jwt.ExtClaims[claims.Info],
 	middleware ...gin.HandlerFunc,
 ) *registerDeviceFixture {
 	t.Helper()
@@ -414,7 +415,7 @@ func TestRegisterDeviceIgnoresPhoneInBody(t *testing.T) {
 func TestRegisterDeviceRejectsRequest(t *testing.T) {
 	for _, test := range []struct {
 		name           string
-		claims         *jwt.ExtClaims[httpx.Claims]
+		claims         *jwt.ExtClaims[claims.Info]
 		body           string
 		wantStatus     int
 		wantJSON       string

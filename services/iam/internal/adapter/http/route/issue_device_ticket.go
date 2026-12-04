@@ -11,11 +11,11 @@ import (
 	"net/http"
 	"time"
 
-	"xchat/services/iam/internal/adapter/http/httpx"
 	"xchat/services/iam/internal/adapter/http/rejection"
 	"xchat/services/iam/internal/application/device/issueticket"
 	"xchat/services/iam/internal/domain/user"
 
+	"xchat/pkg/httpx"
 	"xchat/pkg/log"
 	slicepool "xchat/pkg/pool/slice"
 	"xchat/pkg/reject"

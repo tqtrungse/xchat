@@ -8,6 +8,7 @@ vars:
     - cpu
     - database
     - generator
+    - httpx
     - jitter
     - jwt
     - k8s

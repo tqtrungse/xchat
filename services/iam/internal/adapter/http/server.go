@@ -15,7 +15,6 @@ import (
 	"runtime/debug"
 	"time"
 
-	"xchat/services/iam/internal/adapter/http/httpx"
 	"xchat/services/iam/internal/adapter/http/rejection"
 
 	"xchat/pkg/collection"
@@ -43,7 +42,7 @@ type Mounter interface {
 type Server struct {
 	engine     *gin.Engine
 	httpServer *http.Server
-	auth       jwt.Auth[httpx.Claims]
+	auth       jwt.Auth[claims.Info]
 	logger     *log.Logger
 	rejections *reject.Stats[rejection.Reason]
 	public     *gin.RouterGroup
@@ -82,7 +81,7 @@ func NewServer(
 		}
 	}
 
-	auth, err := jwt.NewAuth[httpx.Claims](
+	auth, err := jwt.NewAuth[claims.Info](
 		ctx,
 		jwt.AuthConfig{
 			Issuer:   config.OIDCIssuer,
@@ -109,7 +108,7 @@ func NewServer(
 // and each route must not be nil.
 func buildServer(
 	config Config,
-	auth jwt.Auth[httpx.Claims],
+	auth jwt.Auth[claims.Info],
 	logger *log.Logger,
 	rejections *reject.Stats[rejection.Reason],
 	routes ...Mounter,
