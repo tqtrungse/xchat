@@ -25,9 +25,12 @@ import (
 )
 
 const (
-	// maxRegisterDeviceBodyBytes limits the request body. The fields of a valid
-	// request, in base64, take less than 1 KiB.
-	maxRegisterDeviceBodyBytes = 4 << 10
+	// maxRegisterDeviceBodyBytes limits the request body to 2.5 KiB. The largest
+	// valid request takes 1056 bytes. A client gets this size when its JSON
+	// encoder escapes each byte of device_name as \u00XX. The encoding/json
+	// package of Go escapes <, >, and & so. The limit leaves room for white
+	// space and for other encoders.
+	maxRegisterDeviceBodyBytes = 2560
 
 	// retryAfterBusySeconds is the value of the Retry-After header for a request
 	// that the use case rejects as busy.

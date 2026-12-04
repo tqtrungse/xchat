@@ -276,6 +276,38 @@ func TestRegisterDeviceSuccess(t *testing.T) {
 	f.requireRejections(t, nil)
 }
 
+// TestRegisterDeviceAcceptsLargestValidBody checks that the body limit accepts
+// the largest valid request. Each field has its maximum length, and the JSON
+// encoder escapes each byte of device_name, as encoding/json of Go does for <.
+func TestRegisterDeviceAcceptsLargestValidBody(t *testing.T) {
+	username := strings.Repeat("a", 64)
+	deviceName := strings.Repeat("<", 128)
+	// The standard base64 form of 32 bytes.
+	key := strings.Repeat("A", 43) + "="
+
+	body := `{"username":"` + username +
+		`","password":"` + key +
+		`","device_name":"` + strings.Repeat(`\u003c`, len(deviceName)) +
+		`","device_peer_pub":"` + key +
+		`","device_identity_pub":"` + key + `"}`
+	require.Len(t, body, 1056)
+
+	f := newRegisterDeviceFixture(t, testToken("42"))
+	f.expectRegister(
+		func(req *register.Request) {
+			require.Equal(t, username, req.Username)
+			require.Equal(t, deviceName, req.DeviceName)
+		},
+		&register.Response{DeviceID: "dev-1"},
+		nil,
+	)
+
+	recorder := f.post(body)
+
+	require.Equal(t, nethttp.StatusCreated, recorder.Code)
+	f.requireRejections(t, nil)
+}
+
 // TestRegisterDeviceIgnoresPhoneInBody checks that the handler takes the phone
 // hash from the claims only. A client must not choose the phone hash.
 // expectRegister requires the phone hash of testToken.

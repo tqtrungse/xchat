@@ -40,8 +40,9 @@ value of the request or the text of an internal error.
 - **AND** IAM logs the panic and the stack
 
 ### Requirement: Request body limits and decoding
-IAM SHALL read a JSON request body only up to the limit of its route: 4 KiB for
-register and 1 KiB for ticket. A byte field in the body is standard base64.
+IAM SHALL read a JSON request body only up to the limit of its route: 2.5 KiB
+(2560 bytes) for register and 1 KiB for ticket. A byte field in the body is
+standard base64.
 
 #### Scenario: Body too large
 - **WHEN** the body is larger than the limit of the route
