@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"xchat/services/iam/internal/adapter/http/claims"
 	"xchat/services/iam/internal/adapter/http/rejection"
 	"xchat/services/iam/internal/adapter/http/route/mocks"
 	"xchat/services/iam/internal/application/device/issueticket"

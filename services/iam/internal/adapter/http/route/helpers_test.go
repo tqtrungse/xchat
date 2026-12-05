@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"xchat/services/iam/internal/adapter/http/claims"
 	"xchat/services/iam/internal/adapter/http/rejection"
 
 	"xchat/pkg/jwt"
