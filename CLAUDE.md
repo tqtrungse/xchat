@@ -76,3 +76,4 @@ Pooled buffers: some APIs transfer ownership of a `[]byte` from `pkg/pool/slice`
 - Import groups, in this order: standard library; project imports that are not in `pkg`/`libs`; project `xchat/pkg/...` imports; third-party imports.
 - Comments, including Go doc comments, use ASD-STE100 style: short sentences, active voice, present tense, `must` / `do not` for requirements. The comments explain the reason, not what the code shows.
 - Tests of a caller use the generated gomock mocks of its ports (`gomock.NewController(t)`, `EXPECT()` with checked arguments). Do not write hand-written fakes.
+- Benchmarks may use small stubs instead of gomock, because gomock adds a lock and reflection to each call and distorts the result.
