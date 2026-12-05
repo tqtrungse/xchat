@@ -33,7 +33,7 @@ import (
 // Sampling is off, unless config.SampleFirst is more than zero. A test that
 // counts entries cannot accept a sampler, because the sampler removes some
 // entries of a message that repeats.
-func New(t *testing.T, config log.Config) (logger *log.Logger, closeFn func() error, path string) {
+func New(t testing.TB, config log.Config) (logger *log.Logger, closeFn func() error, path string) {
 	t.Helper()
 
 	path = filepath.Join(t.TempDir(), "test.log")

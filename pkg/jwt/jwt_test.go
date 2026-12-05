@@ -446,7 +446,7 @@ func testAuthConfig(jwksURL string) AuthConfig {
 	}
 }
 
-func newTestAuth(t *testing.T, jwksURL string) Auth[noExtension] {
+func newTestAuth(t testing.TB, jwksURL string) Auth[noExtension] {
 	t.Helper()
 
 	testAuth, _ := newTestAuthWithLog(t, jwksURL, testOptions)
@@ -455,7 +455,7 @@ func newTestAuth(t *testing.T, jwksURL string) Auth[noExtension] {
 
 // newTestAuthWithLog gives an Auth and a function that reads the log entries
 // of that Auth.
-func newTestAuthWithLog(t *testing.T, jwksURL string, opts options) (Auth[noExtension], func() []logEntry) {
+func newTestAuthWithLog(t testing.TB, jwksURL string, opts options) (Auth[noExtension], func() []logEntry) {
 	t.Helper()
 
 	logger, closeLogger, path := logtest.New(t, log.Config{})
@@ -496,7 +496,7 @@ func messages(entries []logEntry, level string) []string {
 	return result
 }
 
-func newTestKey(t *testing.T) *rsa.PrivateKey {
+func newTestKey(t testing.TB) *rsa.PrivateKey {
 	t.Helper()
 
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -504,7 +504,7 @@ func newTestKey(t *testing.T) *rsa.PrivateKey {
 	return privateKey
 }
 
-func newJWKSServer(t *testing.T, body []byte) *httptest.Server {
+func newJWKSServer(t testing.TB, body []byte) *httptest.Server {
 	t.Helper()
 
 	server := httptest.NewServer(nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
@@ -525,7 +525,7 @@ func newUnavailableJWKSServer(t *testing.T) *httptest.Server {
 	return server
 }
 
-func jwksBody(t *testing.T, privateKey *rsa.PrivateKey, keyID string) []byte {
+func jwksBody(t testing.TB, privateKey *rsa.PrivateKey, keyID string) []byte {
 	t.Helper()
 
 	body, err := json.Marshal(map[string]any{
@@ -544,7 +544,7 @@ func jwksBody(t *testing.T, privateKey *rsa.PrivateKey, keyID string) []byte {
 	return body
 }
 
-func signTestToken(t *testing.T, privateKey *rsa.PrivateKey, keyID string) string {
+func signTestToken(t testing.TB, privateKey *rsa.PrivateKey, keyID string) string {
 	return signTestClaims(t, privateKey, keyID, testClaims(time.Now()))
 }
 
@@ -559,7 +559,7 @@ func testClaims(now time.Time) jwtlib.RegisteredClaims {
 }
 
 func signTestClaims(
-	t *testing.T,
+	t testing.TB,
 	privateKey *rsa.PrivateKey,
 	keyID string,
 	claims jwtlib.Claims,
