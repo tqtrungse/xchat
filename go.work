@@ -13,6 +13,7 @@ use (
 	./pkg/k8s
 	./pkg/log
 	./pkg/pool
+	./pkg/ratelimit
 	./pkg/reject
 	./pkg/secret
 	./services/iam

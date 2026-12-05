@@ -14,6 +14,7 @@ vars:
     - k8s
     - log
     - pool
+    - ratelimit
     - reject
     - secret
   # MODULES selects the modules for each task that loops over the modules. It
