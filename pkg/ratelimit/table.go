@@ -38,7 +38,7 @@ type rateBucket[T comparable] struct {
 // each access.
 type rateTable[T comparable] struct {
 	entries    map[T]*rateBucket[T]
-	heap       *collection.Heap[*rateBucket[T]]
+	heap       collection.Heap[*rateBucket[T]]
 	interval   int64 // nanoseconds for one token
 	window     int64 // interval * burst, in nanoseconds
 	maxEntries int

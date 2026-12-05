@@ -55,15 +55,15 @@ func TestHeapPushPopInterleaved(t *testing.T) {
 	heap.Push(5)
 	heap.Push(2)
 	heap.Push(8)
-	requirePop(t, heap, 2)
+	requirePop(t, &heap, 2)
 
 	heap.Push(1)
-	requirePop(t, heap, 1)
+	requirePop(t, &heap, 1)
 
 	heap.Push(3)
-	requirePop(t, heap, 3)
-	requirePop(t, heap, 5)
-	requirePop(t, heap, 8)
+	requirePop(t, &heap, 3)
+	requirePop(t, &heap, 5)
+	requirePop(t, &heap, 8)
 
 	if heap.Len() != 0 {
 		t.Fatalf("Len() = %d after the last Pop, want 0", heap.Len())
@@ -94,8 +94,8 @@ func TestHeapPeek(t *testing.T) {
 		t.Fatalf("Len() = %d after Peek, want 2", heap.Len())
 	}
 
-	requirePop(t, heap, 1)
-	requirePop(t, heap, 3)
+	requirePop(t, &heap, 1)
+	requirePop(t, &heap, 3)
 }
 
 func TestHeapUsesComparator(t *testing.T) {
@@ -110,7 +110,7 @@ func TestHeapUsesComparator(t *testing.T) {
 	}
 
 	for _, want := range []int{9, 5, 2, 1} {
-		requirePop(t, heap, want)
+		requirePop(t, &heap, want)
 	}
 }
 
@@ -204,7 +204,7 @@ func compareIndexedValues(a, b *indexedValue) int {
 	return cmp.Compare(a.value, b.value)
 }
 
-func newIndexedTestHeap() *Heap[*indexedValue] {
+func newIndexedTestHeap() Heap[*indexedValue] {
 	return NewIndexedHeap(0, compareIndexedValues, func(v *indexedValue, index int) {
 		v.index = index
 	})
@@ -234,7 +234,7 @@ func TestIndexedHeapFix(t *testing.T) {
 		item := &indexedValue{value: random.IntN(100)}
 		heap.Push(item)
 		live = append(live, item)
-		requireIndexes(t, heap)
+		requireIndexes(t, &heap)
 	}
 
 	for step := range 2000 {
@@ -242,7 +242,7 @@ func TestIndexedHeapFix(t *testing.T) {
 			item := live[random.IntN(len(live))]
 			item.value = random.IntN(100)
 			heap.Fix(item.index)
-			requireIndexes(t, heap)
+			requireIndexes(t, &heap)
 			continue
 		}
 
@@ -254,7 +254,7 @@ func TestIndexedHeapFix(t *testing.T) {
 		if got.index != -1 {
 			t.Fatalf("step %d: popped value has index %d, want -1", step, got.index)
 		}
-		requireIndexes(t, heap)
+		requireIndexes(t, &heap)
 
 		live = slices.DeleteFunc(live, func(item *indexedValue) bool { return item == got })
 		item := &indexedValue{value: random.IntN(100)}

@@ -23,11 +23,11 @@ type Heap[T any] struct {
 //
 // cmp gives a negative number if a comes before b, zero if their order does
 // not matter, and a positive number if a comes after b. cmp must not be nil.
-func NewHeap[T any](capacity int, cmp func(T, T) int) *Heap[T] {
+func NewHeap[T any](capacity int, cmp func(T, T) int) Heap[T] {
 	if cmp == nil {
 		panic("collection: NewHeap with nil cmp")
 	}
-	return &Heap[T]{
+	return Heap[T]{
 		items: make([]T, 0, capacity),
 		cmp:   cmp,
 	}
@@ -38,7 +38,7 @@ func NewHeap[T any](capacity int, cmp func(T, T) int) *Heap[T] {
 // Pop removes the value. A value can thus keep its index, and the caller gives
 // that index to Fix after the order of the value changes. setIndex must not be
 // nil.
-func NewIndexedHeap[T any](capacity int, cmp func(T, T) int, setIndex func(T, int)) *Heap[T] {
+func NewIndexedHeap[T any](capacity int, cmp func(T, T) int, setIndex func(T, int)) Heap[T] {
 	if setIndex == nil {
 		panic("collection: NewIndexedHeap with nil setIndex")
 	}
