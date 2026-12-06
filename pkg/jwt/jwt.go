@@ -38,6 +38,8 @@ const (
 
 type verifier struct {
 	jwks keyfunc.Keyfunc
+	// parser does not change after NewParser. Verify shares it between requests.
+	parser *jwt.Parser
 	// cancel stops the refresh goroutine of this verifier.
 	cancel context.CancelFunc
 }
@@ -70,17 +72,7 @@ func NewAuth[T any](
 func (a *auth[T]) Verify(token string) (*ExtClaims[T], error) {
 	claims := new(ExtClaims[T])
 	v := a.current.Load()
-	tk, err := jwt.ParseWithClaims(
-		token,
-		claims,
-		v.jwks.Keyfunc,
-		// Force signature algorithm to prevent algorithm confusion attacks.
-		jwt.WithValidMethods([]string{"RS256"}),
-		jwt.WithIssuer(a.config.Issuer),
-		jwt.WithAudience(a.config.Audience),
-		jwt.WithExpirationRequired(),
-		jwt.WithLeeway(clockSkew),
-	)
+	tk, err := v.parser.ParseWithClaims(token, claims, v.jwks.Keyfunc)
 	if err != nil {
 		// A keyfunc failure with no key in the storage means that the JWKS is
 		// not available. All other failures mean that the token is not valid.
@@ -167,6 +159,9 @@ func (a *auth[T]) newVerifier(ctx context.Context, strict bool) (*verifier, erro
 			RateLimitWaitMax:          jwksRateLimitWaitMax,
 			NoErrorReturnFirstHTTPReq: &noErr,
 			RefreshErrorHandlerFunc:   a.refreshErrorHandler(verifierCtx),
+			// The given storage is always empty. Read the HTTP storage first, so
+			// a key lookup does not make the error for a miss in an empty storage.
+			PrioritizeHTTP: true,
 		},
 	)
 	if err != nil {
@@ -175,7 +170,15 @@ func (a *auth[T]) newVerifier(ctx context.Context, strict bool) (*verifier, erro
 		return nil, err
 	}
 	return &verifier{
-		jwks:   jwks,
+		jwks: jwks,
+		parser: jwt.NewParser(
+			// Force the signature algorithm, to prevent algorithm confusion.
+			jwt.WithValidMethods([]string{"RS256"}),
+			jwt.WithIssuer(a.config.Issuer),
+			jwt.WithAudience(a.config.Audience),
+			jwt.WithExpirationRequired(),
+			jwt.WithLeeway(clockSkew),
+		),
 		cancel: cancel,
 	}, nil
 }
@@ -239,7 +242,7 @@ func (a *auth[T]) ready(v *verifier) bool {
 	return len(keys) > 0
 }
 
-// validateURL accepts an https URL. It also accepts an http URL to a loopback
+// validateURL accepts a https URL. It also accepts an http URL to a loopback
 // host, so that a developer can run a local IdP without TLS. A loopback
 // request does not leave the host.
 func validateURL(raw string, insecureErr error) error {
