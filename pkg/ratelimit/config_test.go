@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestConfigApplyDefault(t *testing.T) {
+func TestConfigWithDefaults(t *testing.T) {
 	t.Parallel()
 
 	defaults := Config{
@@ -58,8 +58,8 @@ func TestConfigApplyDefault(t *testing.T) {
 			t.Parallel()
 
 			cfg := test.cfg
-			cfg.applyDefault()
-			require.Equal(t, test.want, cfg)
+			require.Equal(t, test.want, cfg.WithDefaults())
+			require.Equal(t, test.cfg, cfg, "WithDefaults must not change its receiver")
 		})
 	}
 }

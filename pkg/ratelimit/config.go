@@ -37,6 +37,14 @@ type Config struct {
 	MaxEntries int
 }
 
+// WithDefaults gives a copy of c with the default in each zero or negative
+// field. New uses the same values, so a caller can check the config that the
+// Limiter uses, for example the table size at startup.
+func (c Config) WithDefaults() Config {
+	c.applyDefault()
+	return c
+}
+
 // applyDefault replaces each zero or negative field with its default.
 func (c *Config) applyDefault() {
 	if c.Interval <= 0 {

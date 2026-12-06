@@ -13,6 +13,7 @@ require (
 	xchat/pkg/k8s v0.0.0
 	xchat/pkg/log v0.0.0
 	xchat/pkg/pool v0.0.0
+	xchat/pkg/ratelimit v0.0.0
 	xchat/pkg/reject v0.0.0
 	xchat/pkg/secret v0.0.0
 	xchat/services/internal/shared v0.0.0
@@ -31,6 +32,7 @@ replace (
 	xchat/pkg/k8s => ../../pkg/k8s
 	xchat/pkg/log => ../../pkg/log
 	xchat/pkg/pool => ../../pkg/pool
+	xchat/pkg/ratelimit => ../../pkg/ratelimit
 	xchat/pkg/reject => ../../pkg/reject
 	xchat/pkg/secret => ../../pkg/secret
 	xchat/services/internal/shared => ../internal/shared

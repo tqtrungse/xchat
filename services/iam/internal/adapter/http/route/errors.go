@@ -12,4 +12,6 @@ import "errors"
 var (
 	errBodyInvalid  = errors.New("invalid request body")
 	errBodyTooLarge = errors.New("request body is too large")
+	errRateLimited  = errors.New("too many requests")
+	errServerBusy   = errors.New("retry again")
 )

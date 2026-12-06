@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -46,9 +47,18 @@ func (l mapLoader) GetString(key string) string { return l.values[key] }
 
 func (l mapLoader) GetBool(string) bool { return false }
 
-func (l mapLoader) GetInt(string) int { return 0 }
+// GetInt gives 0 for a key that is absent or does not parse, as viper does.
+func (l mapLoader) GetInt(key string) int {
+	value, _ := strconv.Atoi(l.values[key])
+	return value
+}
 
-func (l mapLoader) GetDuration(string) time.Duration { return 0 }
+// GetDuration gives 0 for a key that is absent or does not parse, as viper
+// does.
+func (l mapLoader) GetDuration(key string) time.Duration {
+	value, _ := time.ParseDuration(l.values[key])
+	return value
+}
 
 func (l mapLoader) GetUint64(key string) uint64 {
 	var value uint64
@@ -182,6 +192,21 @@ func TestBuildRoutesFailsBeforeOpeningTheDatabase(t *testing.T) {
 				testPasswordPepperSecretID: validPasswordPeppers,
 			},
 			wantErr: "PASSWORD_PEPPER_CURRENT version 2",
+		},
+		{
+			// 10 users per second for the default interval of 5s need 50
+			// entries.
+			name: "rate limit table too small for the peak",
+			values: merge(database, machine, ticketSigning, passwordPeppers, map[string]string{
+				"HUB_NOISE_DESCRIPTOR_FILE":                                 writeHubDescriptor(t),
+				"HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_MAX_ENTRIES":           "49",
+				"HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_PEAK_USERS_PER_SECOND": "10",
+			}),
+			secrets: map[string]string{
+				testTicketSigningSecretID:  validTicketSigningKeys,
+				testPasswordPepperSecretID: validPasswordPeppers,
+			},
+			wantErr: "need at least 50 entries",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

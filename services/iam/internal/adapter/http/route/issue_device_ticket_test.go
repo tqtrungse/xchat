@@ -29,6 +29,7 @@ import (
 	"xchat/pkg/jwt"
 	"xchat/pkg/log"
 	slicepool "xchat/pkg/pool/slice"
+	"xchat/pkg/ratelimit"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -140,8 +141,9 @@ type issueDeviceTicketFixture struct {
 	logPath    string
 }
 
-// newIssueDeviceTicketFixture makes the fixture with testUsecaseTimeout. Each
-// middleware runs after the one that sets the claims, and before the handler.
+// newIssueDeviceTicketFixture makes the fixture with testUsecaseTimeout and a
+// rate limiter that does not reject the requests of the tests. Each middleware
+// runs after the one that sets the claims, and before the handler.
 func newIssueDeviceTicketFixture(
 	t *testing.T,
 	claims *jwt.ExtClaims[claims.Info],
@@ -152,10 +154,26 @@ func newIssueDeviceTicketFixture(
 }
 
 // newIssueDeviceTicketFixtureWithTimeout makes the fixture with timeout as the
-// deadline of the use case.
+// deadline of the use case, and a rate limiter that does not reject the
+// requests of the tests.
 func newIssueDeviceTicketFixtureWithTimeout(
 	t *testing.T,
 	timeout time.Duration,
+	claims *jwt.ExtClaims[claims.Info],
+	middleware ...gin.HandlerFunc,
+) *issueDeviceTicketFixture {
+	t.Helper()
+	return newIssueDeviceTicketFixtureWithRateLimiter(
+		t, timeout, newPermissiveRateLimiter(), claims, middleware...,
+	)
+}
+
+// newIssueDeviceTicketFixtureWithRateLimiter makes the fixture with rateLimiter
+// as the rate limiter of the handler.
+func newIssueDeviceTicketFixtureWithRateLimiter(
+	t *testing.T,
+	timeout time.Duration,
+	rateLimiter *ratelimit.Limiter[user.ID],
 	claims *jwt.ExtClaims[claims.Info],
 	middleware ...gin.HandlerFunc,
 ) *issueDeviceTicketFixture {
@@ -164,7 +182,7 @@ func newIssueDeviceTicketFixtureWithTimeout(
 
 	usecase := mocks.NewMockDeviceTicketIssuer(gomock.NewController(t))
 	logger, rejections, logPath := newTestDepsWithLog(t)
-	handler := NewIssueDeviceTicketHandler(usecase, timeout, logger, rejections)
+	handler := NewIssueDeviceTicketHandler(usecase, timeout, logger, rejections, rateLimiter)
 
 	engine := gin.New()
 	group := engine.Group("/api")
@@ -223,6 +241,8 @@ func (f *issueDeviceTicketFixture) requireRejections(t *testing.T, want map[reje
 		rejection.AuthToken,
 		rejection.RequestBody,
 		rejection.ResponseWrite,
+		rejection.RateLimit,
+		rejection.RateLimitCapacity,
 	} {
 		require.EqualValues(t, want[reason], f.rejections.Count(reason), "reason %d", reason)
 	}
@@ -486,6 +506,77 @@ func TestIssueDeviceTicketUsecaseDeadline(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestIssueDeviceTicketRateLimited checks that a user who exceeds the burst
+// gets 429 and that the handler does not call the use case a second time. The
+// mock fails the test if the handler calls the use case for the blocked
+// request, because expectIssueTicket expects exactly one call.
+func TestIssueDeviceTicketRateLimited(t *testing.T) {
+	limiter := ratelimit.New[user.ID](ratelimit.Config{
+		Interval:   time.Hour,
+		Burst:      1,
+		MaxEntries: 10,
+	})
+	f := newIssueDeviceTicketFixtureWithRateLimiter(t, testUsecaseTimeout, limiter, testToken("42"))
+	f.expectIssueTicket(newTestTicketResponse(), nil)
+
+	first := f.post(validIssueDeviceTicketBody)
+	require.Equal(t, nethttp.StatusOK, first.Code)
+
+	second := f.post(validIssueDeviceTicketBody)
+	require.Equal(t, nethttp.StatusTooManyRequests, second.Code)
+	require.JSONEq(
+		t,
+		`{"error":"too_many_requests","error_description":"too many requests"}`,
+		second.Body.String(),
+	)
+	require.NotEmpty(t, second.Header().Get("Retry-After"))
+	f.requireRejections(t, map[rejection.Reason]uint64{rejection.RateLimit: 1})
+}
+
+// TestIssueDeviceTicketRateLimiterOverloaded checks that a full limiter table
+// answers 503, because that is a server problem, not a quota of the first
+// user. The handler must not call the use case for the second user, because
+// expectIssueTicket expects exactly one call, for the first user.
+func TestIssueDeviceTicketRateLimiterOverloaded(t *testing.T) {
+	limiter := ratelimit.New[user.ID](ratelimit.Config{
+		Interval:   time.Hour,
+		Burst:      1,
+		MaxEntries: 1,
+	})
+
+	// overrideUser lets the second request act as another user, without a
+	// second fixture that would need its own usecase mock.
+	overrideUser := func(c *gin.Context) {
+		if userID := c.GetHeader("X-Test-User-ID"); userID != "" {
+			httpx.SetClaims(c, testToken(userID))
+		}
+		c.Next()
+	}
+	f := newIssueDeviceTicketFixtureWithRateLimiter(
+		t, testUsecaseTimeout, limiter, testToken("42"), overrideUser,
+	)
+	f.expectIssueTicket(newTestTicketResponse(), nil)
+
+	first := f.post(validIssueDeviceTicketBody)
+	require.Equal(t, nethttp.StatusOK, first.Code)
+
+	request := httptest.NewRequest(nethttp.MethodPost, "/api/device/ticket", strings.NewReader(validIssueDeviceTicketBody))
+	request.Header.Set("X-Test-User-ID", "99")
+	recorder := httptest.NewRecorder()
+	f.engine.ServeHTTP(recorder, request)
+
+	require.Equal(t, nethttp.StatusServiceUnavailable, recorder.Code)
+	require.JSONEq(
+		t,
+		`{"error":"busy","error_description":"retry again"}`,
+		recorder.Body.String(),
+	)
+	require.NotEmpty(t, recorder.Header().Get("Retry-After"))
+	// A full table must not count as a user quota, so an alert can tell server
+	// overload from user abuse.
+	f.requireRejections(t, map[rejection.Reason]uint64{rejection.RateLimitCapacity: 1})
 }
 
 func TestIssueDeviceTicketNilResponse(t *testing.T) {

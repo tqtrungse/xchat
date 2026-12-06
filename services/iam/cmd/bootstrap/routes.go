@@ -15,14 +15,16 @@ import (
 	"xchat/services/iam/internal/adapter/http/route"
 	"xchat/services/iam/internal/application/device/issueticket"
 	"xchat/services/iam/internal/application/device/register"
+	"xchat/services/iam/internal/domain/user"
 	"xchat/services/iam/internal/infrastructure/crypto"
-	"xchat/services/iam/internal/infrastructure/mysql/device"
-	"xchat/services/iam/internal/infrastructure/mysql/user"
+	devicestore "xchat/services/iam/internal/infrastructure/mysql/device"
+	userstore "xchat/services/iam/internal/infrastructure/mysql/user"
 
 	"xchat/pkg/config"
 	"xchat/pkg/database/sql"
 	"xchat/pkg/generator"
 	"xchat/pkg/log"
+	"xchat/pkg/ratelimit"
 	"xchat/pkg/reject"
 	"xchat/pkg/secret"
 )
@@ -80,6 +82,9 @@ func buildRoutes(
 	}
 
 	routeConfig := route.LoadConfig(loader)
+	if err = routeConfig.Validate(); err != nil {
+		return nil, nil, fmt.Errorf("invalid route config: %w", err)
+	}
 
 	db := sql.NewMySql(logger)
 	closeDB, err := db.Open(ctx, dbConfig)
@@ -99,10 +104,10 @@ func buildRoutes(
 	// the values, implement the ports of the use cases.
 	var (
 		keyDeriver   = crypto.NewX25519()
-		userReader   = user.NewReader()
-		userWriter   = user.NewWriter()
-		deviceReader = device.NewReader()
-		deviceWriter = device.NewWriter()
+		userReader   = userstore.NewReader()
+		userWriter   = userstore.NewWriter()
+		deviceReader = devicestore.NewReader()
+		deviceWriter = devicestore.NewWriter()
 	)
 
 	registerDeviceUsecase := register.New(
@@ -132,11 +137,13 @@ func buildRoutes(
 		ticketSigner,
 		*hubDescriptor,
 	)
+	issueTicketRateLimiter := ratelimit.New[user.ID](routeConfig.IssueDeviceTicketRateLimit())
 	issueDeviceTicketHandler := route.NewIssueDeviceTicketHandler(
 		issueTicketUsecase,
 		routeConfig.IssueDeviceTicketTimeout,
 		logger,
 		rejections,
+		issueTicketRateLimiter,
 	)
 
 	return []iamhttp.Mounter{registerDeviceHandler, issueDeviceTicketHandler}, closeDB, nil

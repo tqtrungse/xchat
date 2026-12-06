@@ -8,6 +8,33 @@ the hub.
 
 ## Requirements
 
+### Requirement: Ticket request rate limit
+IAM SHALL limit the rate of ticket requests for each user with a token bucket.
+A rejected request SHALL NOT use a token, and SHALL NOT reach the use case.
+
+#### Scenario: User exceeds the rate limit
+- **WHEN** a user sends more ticket requests than the burst in the configured
+  interval allows
+- **THEN** IAM answers 429 `too_many_requests` with a `Retry-After` header, and
+  does not call the use case
+
+#### Scenario: Limiter table is full
+- **WHEN** the limiter has no free bucket for a new user
+- **THEN** IAM answers 503 `busy` with a `Retry-After` header, and counts the
+  rejection as `iam_rate_limit_capacity`, apart from `iam_rate_limit`
+
+### Requirement: Limiter table size check at start
+When `HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_PEAK_USERS_PER_SECOND` is more than
+zero, IAM SHALL NOT start if the maximum number of buckets is less than this
+value multiplied by the refill interval in seconds. The check SHALL use the
+effective values, with the defaults of the limiter, and SHALL run before the
+database opens. A negative value SHALL stop the start.
+
+#### Scenario: Table too small for the peak
+- **WHEN** the peak is 10 users per second, the interval is 5 seconds, and the
+  maximum number of buckets is 49
+- **THEN** IAM does not start
+
 ### Requirement: Ticket request
 The client SHALL send `{"device_id":"<decimal string>"}`. The value MUST be a
 nonzero unsigned 64-bit integer.

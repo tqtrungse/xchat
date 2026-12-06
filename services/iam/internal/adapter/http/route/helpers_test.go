@@ -11,10 +11,12 @@ import (
 
 	"xchat/services/iam/internal/adapter/http/claims"
 	"xchat/services/iam/internal/adapter/http/rejection"
+	"xchat/services/iam/internal/domain/user"
 
 	"xchat/pkg/jwt"
 	"xchat/pkg/log"
 	"xchat/pkg/log/logtest"
+	"xchat/pkg/ratelimit"
 	"xchat/pkg/reject"
 
 	"github.com/stretchr/testify/require"
@@ -32,6 +34,16 @@ func newTestDepsWithLog(t *testing.T) (*log.Logger, *reject.Stats[rejection.Reas
 	t.Cleanup(func() { require.NoError(t, closeLogger()) })
 
 	return logger, reject.New[rejection.Reason](logger, time.Hour, rejection.Names()), path
+}
+
+// newPermissiveRateLimiter gives a rate limiter with a burst large enough
+// that a test does not hit its quota, unless the test means to.
+func newPermissiveRateLimiter() *ratelimit.Limiter[user.ID] {
+	return ratelimit.New[user.ID](ratelimit.Config{
+		Interval:   time.Millisecond,
+		Burst:      1 << 20,
+		MaxEntries: 1 << 10,
+	})
 }
 
 // testSubject is the "sub" claim of testToken. The register handler gives it
