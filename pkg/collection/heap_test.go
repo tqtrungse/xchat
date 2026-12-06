@@ -28,7 +28,7 @@ func requirePop(t *testing.T, heap *Heap[int], want int) {
 func TestHeapOrdersValues(t *testing.T) {
 	t.Parallel()
 
-	heap := NewHeap[int](2, cmp.Compare[int])
+	heap := NewHeap(2, cmp.Compare[int])
 	for _, value := range []int{7, 3, 9, 1, 3, 0, 42, -5} {
 		heap.Push(value)
 	}
@@ -51,7 +51,7 @@ func TestHeapOrdersValues(t *testing.T) {
 func TestHeapPushPopInterleaved(t *testing.T) {
 	t.Parallel()
 
-	heap := NewHeap[int](0, cmp.Compare[int])
+	heap := NewHeap(0, cmp.Compare[int])
 	heap.Push(5)
 	heap.Push(2)
 	heap.Push(8)
@@ -77,7 +77,7 @@ func TestHeapPushPopInterleaved(t *testing.T) {
 func TestHeapPeek(t *testing.T) {
 	t.Parallel()
 
-	heap := NewHeap[int](0, cmp.Compare[int])
+	heap := NewHeap(0, cmp.Compare[int])
 	value, ok := heap.Peek()
 	if ok {
 		t.Fatalf("Peek on an empty heap gave %d, want no value", value)
@@ -102,7 +102,7 @@ func TestHeapUsesComparator(t *testing.T) {
 	t.Parallel()
 
 	// The comparator puts the larger value first.
-	heap := NewHeap[int](0, func(a, b int) int {
+	heap := NewHeap(0, func(a, b int) int {
 		return cmp.Compare(b, a)
 	})
 	for _, value := range []int{2, 9, 1, 5} {
@@ -122,7 +122,7 @@ func TestHeapMatchesSortedOrder(t *testing.T) {
 
 	random := rand.New(rand.NewPCG(1, 2))
 	for round := range 200 {
-		heap := NewHeap[int](0, cmp.Compare[int])
+		heap := NewHeap(0, cmp.Compare[int])
 		var want []int
 		for range 200 {
 			if len(want) == 0 || random.IntN(3) > 0 {
@@ -151,7 +151,7 @@ func TestHeapPopClearsSlot(t *testing.T) {
 	t.Parallel()
 
 	one, two := 1, 2
-	heap := NewHeap[*int](2, func(a, b *int) int { return cmp.Compare(*a, *b) })
+	heap := NewHeap(2, func(a, b *int) int { return cmp.Compare(*a, *b) })
 	heap.Push(&one)
 	heap.Push(&two)
 
@@ -185,10 +185,10 @@ func TestHeapPanicsOnMisuse(t *testing.T) {
 		NewIndexedHeap(0, nil, func(*indexedValue, int) {})
 	})
 	requirePanic(t, "NewIndexedHeap with nil setIndex", func() {
-		NewIndexedHeap[*indexedValue](0, compareIndexedValues, nil)
+		NewIndexedHeap(0, compareIndexedValues, nil)
 	})
 
-	heap := NewHeap[int](0, cmp.Compare[int])
+	heap := NewHeap(0, cmp.Compare[int])
 	heap.Push(1)
 	requirePanic(t, "Fix(-1)", func() { heap.Fix(-1) })
 	requirePanic(t, "Fix(Len())", func() { heap.Fix(heap.Len()) })
