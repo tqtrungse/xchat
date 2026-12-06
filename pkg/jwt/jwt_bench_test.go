@@ -96,6 +96,9 @@ func BenchmarkVerify(b *testing.B) {
 func BenchmarkVerifyParallel(b *testing.B) {
 	f := newBenchFixture(b)
 	b.ReportAllocs()
+	// RunParallel does not reset the timer as b.Loop does. Without this reset,
+	// the RSA key generation of the fixture is in the result.
+	b.ResetTimer()
 
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
