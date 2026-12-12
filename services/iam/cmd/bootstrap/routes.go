@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	iamhttp "xchat/services/iam/internal/adapter/http"
 	"xchat/services/iam/internal/adapter/http/rejection"
@@ -35,11 +36,15 @@ import (
 // closeFn after the server stops, and not before: a request that is still active
 // uses the database.
 //
+// The caller gives httpWriteTimeout, the write timeout of the HTTP server, so
+// that buildRoutes can check that each use case deadline is less than it.
+//
 // To add a use case, build its dependencies here, make its handler, and append
 // the handler to the result.
 func buildRoutes(
 	ctx context.Context,
 	loader config.Loader,
+	httpWriteTimeout time.Duration,
 	secretReader secret.Reader,
 	logger *log.Logger,
 	rejections *reject.Stats[rejection.Reason],
@@ -86,7 +91,7 @@ func buildRoutes(
 		return nil, nil, fmt.Errorf("failed to load route config: %w", err)
 	}
 
-	err = routeConfig.Validate()
+	err = routeConfig.Validate(httpWriteTimeout)
 	if err != nil {
 		return nil, nil, fmt.Errorf("invalid route config: %w", err)
 	}

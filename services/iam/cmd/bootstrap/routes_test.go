@@ -131,6 +131,9 @@ func TestBuildRoutesFailsBeforeOpeningTheDatabase(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		values map[string]string
+		// writeTimeout is the write timeout of the HTTP server. Zero uses the
+		// default of 30s.
+		writeTimeout time.Duration
 		// secrets holds the value of each secret that the test expects a read
 		// for, by secret ID.
 		secrets map[string]string
@@ -211,6 +214,20 @@ func TestBuildRoutesFailsBeforeOpeningTheDatabase(t *testing.T) {
 			wantErr: "PASSWORD_PEPPER_CURRENT version 2",
 		},
 		{
+			// The default register deadline is 3s, which is not less than this
+			// write timeout.
+			name:         "register deadline is not less than the write timeout",
+			writeTimeout: 2 * time.Second,
+			values: merge(database, machine, ticketSigning, passwordPeppers, map[string]string{
+				"HUB_NOISE_DESCRIPTOR_FILE": writeHubDescriptor(t),
+			}),
+			secrets: map[string]string{
+				testTicketSigningSecretID:  validTicketSigningKeys,
+				testPasswordPepperSecretID: validPasswordPeppers,
+			},
+			wantErr: "HTTP_REGISTER_DEVICE_TIMEOUT is 3s, but it must be less than HTTP_WRITE_TIMEOUT, 2s",
+		},
+		{
 			// 10 users per second for the default interval of 5s need 50
 			// entries.
 			name: "rate limit table too small for the peak",
@@ -237,9 +254,15 @@ func TestBuildRoutesFailsBeforeOpeningTheDatabase(t *testing.T) {
 				reader.EXPECT().Read(gomock.Any(), secretID).Return(value, nil)
 			}
 
+			writeTimeout := test.writeTimeout
+			if writeTimeout == 0 {
+				writeTimeout = 30 * time.Second
+			}
+
 			routes, closeFn, err := buildRoutes(
 				t.Context(),
 				newMockLoader(controller, test.values),
+				writeTimeout,
 				reader,
 				nil,
 				nil,

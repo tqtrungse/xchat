@@ -82,11 +82,15 @@ The probes need no token and do not go to the access log.
 ### Requirement: HTTP server limits
 IAM SHALL apply these limits, each configurable: read header 5s, read 10s, write
 30s, idle 15s, and request headers 16384 bytes. A negative timeout disables it.
-The deadline of each use case SHALL be less than the write timeout.
+The deadline of each use case SHALL be positive and less than the write timeout.
 
 #### Scenario: Slow client headers
 - **WHEN** a client sends the headers slower than the read header timeout
 - **THEN** IAM closes the connection
+
+#### Scenario: Use case deadline not less than the write timeout
+- **WHEN** a use case deadline is not positive or is not less than the write timeout
+- **THEN** IAM does not start
 
 ### Requirement: Graceful shutdown
 On the first SIGINT or SIGTERM, IAM SHALL stop new requests and wait at most 30

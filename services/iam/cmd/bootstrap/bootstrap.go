@@ -72,7 +72,14 @@ func Run(ctx, abort context.Context, env config.Env) (retErr error) {
 		return err
 	}
 
-	routes, closeDB, err := buildRoutes(ctx, loader, secretReader, logger, rejections)
+	routes, closeDB, err := buildRoutes(
+		ctx,
+		loader,
+		httpConfig.WriteTimeout,
+		secretReader,
+		logger,
+		rejections,
+	)
 	if err != nil {
 		return err
 	}

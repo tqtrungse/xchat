@@ -162,6 +162,18 @@ func TestConfigIssueDeviceTicketRateLimit(t *testing.T) {
 	})
 }
 
+// withDeadlines gives cfg the default deadlines when it has none, so a test of
+// the limiter table does not depend on the deadline rules.
+func withDeadlines(cfg Config) Config {
+	if cfg.RegisterDeviceTimeout == 0 {
+		cfg.RegisterDeviceTimeout = defaultRegisterDeviceTimeout
+	}
+	if cfg.IssueDeviceTicketTimeout == 0 {
+		cfg.IssueDeviceTicketTimeout = defaultIssueDeviceTicketTimeout
+	}
+	return cfg
+}
+
 func TestConfigValidate(t *testing.T) {
 	t.Parallel()
 
@@ -239,7 +251,122 @@ func TestConfigValidate(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := test.cfg.Validate()
+			cfg := withDeadlines(test.cfg)
+			err := cfg.Validate(30 * time.Second)
+			if test.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, test.wantErr)
+		})
+	}
+}
+
+func TestConfigValidateDeadlines(t *testing.T) {
+	t.Parallel()
+
+	const writeTimeout = 30 * time.Second
+
+	valid := Config{
+		RegisterDeviceTimeout:    3 * time.Second,
+		IssueDeviceTicketTimeout: time.Second,
+	}
+
+	for _, test := range []struct {
+		name         string
+		cfg          Config
+		writeTimeout time.Duration
+		wantErr      string
+	}{
+		{
+			name:         "deadlines less than the write timeout",
+			cfg:          valid,
+			writeTimeout: writeTimeout,
+		},
+		{
+			name: "deadline just below the write timeout",
+			cfg: Config{
+				RegisterDeviceTimeout:    writeTimeout - time.Millisecond,
+				IssueDeviceTicketTimeout: writeTimeout - time.Millisecond,
+			},
+			writeTimeout: writeTimeout,
+		},
+		{
+			name:         "zero register deadline",
+			cfg:          Config{IssueDeviceTicketTimeout: time.Second},
+			writeTimeout: writeTimeout,
+			wantErr:      "HTTP_REGISTER_DEVICE_TIMEOUT must be positive, got 0s",
+		},
+		{
+			name: "negative register deadline",
+			cfg: Config{
+				RegisterDeviceTimeout:    -time.Second,
+				IssueDeviceTicketTimeout: time.Second,
+			},
+			writeTimeout: writeTimeout,
+			wantErr:      "HTTP_REGISTER_DEVICE_TIMEOUT must be positive, got -1s",
+		},
+		{
+			name:         "zero ticket deadline",
+			cfg:          Config{RegisterDeviceTimeout: time.Second},
+			writeTimeout: writeTimeout,
+			wantErr:      "HTTP_ISSUE_DEVICE_TICKET_TIMEOUT must be positive, got 0s",
+		},
+		{
+			name: "negative ticket deadline",
+			cfg: Config{
+				RegisterDeviceTimeout:    time.Second,
+				IssueDeviceTicketTimeout: -time.Second,
+			},
+			writeTimeout: writeTimeout,
+			wantErr:      "HTTP_ISSUE_DEVICE_TICKET_TIMEOUT must be positive, got -1s",
+		},
+		{
+			name: "register deadline equals the write timeout",
+			cfg: Config{
+				RegisterDeviceTimeout:    writeTimeout,
+				IssueDeviceTicketTimeout: time.Second,
+			},
+			writeTimeout: writeTimeout,
+			wantErr:      "HTTP_REGISTER_DEVICE_TIMEOUT is 30s, but it must be less than HTTP_WRITE_TIMEOUT, 30s",
+		},
+		{
+			name: "register deadline exceeds the write timeout",
+			cfg: Config{
+				RegisterDeviceTimeout:    writeTimeout + time.Second,
+				IssueDeviceTicketTimeout: time.Second,
+			},
+			writeTimeout: writeTimeout,
+			wantErr:      "HTTP_REGISTER_DEVICE_TIMEOUT",
+		},
+		{
+			name: "ticket deadline equals the write timeout",
+			cfg: Config{
+				RegisterDeviceTimeout:    time.Second,
+				IssueDeviceTicketTimeout: writeTimeout,
+			},
+			writeTimeout: writeTimeout,
+			wantErr:      "HTTP_ISSUE_DEVICE_TICKET_TIMEOUT is 30s, but it must be less than HTTP_WRITE_TIMEOUT, 30s",
+		},
+		{
+			name: "ticket deadline exceeds the write timeout",
+			cfg: Config{
+				RegisterDeviceTimeout:    time.Second,
+				IssueDeviceTicketTimeout: writeTimeout + time.Second,
+			},
+			writeTimeout: writeTimeout,
+			wantErr:      "HTTP_ISSUE_DEVICE_TICKET_TIMEOUT",
+		},
+		{
+			name:         "disabled write timeout accepts a positive deadline",
+			cfg:          valid,
+			writeTimeout: -time.Second,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := test.cfg.Validate(test.writeTimeout)
 			if test.wantErr == "" {
 				require.NoError(t, err)
 				return
