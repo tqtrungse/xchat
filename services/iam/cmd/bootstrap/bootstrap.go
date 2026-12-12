@@ -37,7 +37,12 @@ func Run(ctx, abort context.Context, env config.Env) (retErr error) {
 		return fmt.Errorf("failed to load IAM config: %w", err)
 	}
 
-	logger, closeLogger, err := log.NewLogger(log.LoadConfig(loader))
+	logConfig, err := log.LoadConfig(loader)
+	if err != nil {
+		return fmt.Errorf("failed to load logger config: %w", err)
+	}
+
+	logger, closeLogger, err := log.NewLogger(logConfig)
 	if err != nil {
 		return fmt.Errorf("failed to create logger: %w", err)
 	}

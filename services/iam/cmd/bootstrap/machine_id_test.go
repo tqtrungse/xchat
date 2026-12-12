@@ -28,7 +28,7 @@ func (l stubLoader) IsSet(key string) bool {
 	return ok
 }
 
-func (l stubLoader) GetUint64(key string) uint64 { return l.values[key] }
+func (l stubLoader) GetUint64(key string) (uint64, error) { return l.values[key], nil }
 
 func TestResolveMachineID(t *testing.T) {
 	t.Parallel()

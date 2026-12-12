@@ -8,7 +8,6 @@ package bootstrap
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"xchat/pkg/config"
@@ -27,7 +26,10 @@ func readSecretSetting(
 	reader secret.Reader,
 	idKey string,
 ) (string, error) {
-	secretID := strings.TrimSpace(loader.GetString(idKey))
+	secretID, err := loader.GetStringTrimmed(idKey)
+	if err != nil {
+		return "", err
+	}
 	if len(secretID) == 0 {
 		return "", fmt.Errorf("%s is required", idKey)
 	}

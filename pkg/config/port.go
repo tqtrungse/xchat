@@ -7,21 +7,36 @@ package config
 
 import "time"
 
+// Loader reads the settings of a service.
+//
+// A getter gives the zero value of its type and no error if the key is absent.
+// It gives an error if the key is present but the value has the wrong type.
+// A getter of a type other than string gives an error for a present empty value.
+// IsSet tells an absent key from a key with an explicit zero value.
 type Loader interface {
 	// IsSet distinguishes an absent key from an explicitly configured zero value.
 	IsSet(key string) bool
 
-	GetString(key string) string
+	GetString(key string) (string, error)
 
-	GetInt(key string) int
-	GetUint16(key string) uint16
-	GetUint32(key string) uint32
-	GetUint64(key string) uint64
+	// GetStringTrimmed returns the value of key without the surrounding space.
+	GetStringTrimmed(key string) (string, error)
 
-	GetFloat64(key string) float64
+	GetInt(key string) (int, error)
+	GetUint8(key string) (uint8, error)
+	GetUint16(key string) (uint16, error)
+	GetUint32(key string) (uint32, error)
+	GetUint64(key string) (uint64, error)
 
-	GetBool(key string) bool
+	GetFloat64(key string) (float64, error)
 
-	GetTime(key string) time.Time
-	GetDuration(key string) time.Duration
+	GetBool(key string) (bool, error)
+
+	GetTime(key string) (time.Time, error)
+	GetDuration(key string) (time.Duration, error)
+
+	// ListStrings returns the items of the value of name. It splits the value
+	// by sep, removes the space around each item, and drops each empty item.
+	// It returns an error if sep is empty.
+	ListStrings(name string, sep string) ([]string, error)
 }

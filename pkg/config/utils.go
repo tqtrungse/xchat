@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/viper"
@@ -42,33 +41,11 @@ func Load(serviceName string, env Env) (Loader, error) {
 	return defaultLoader(path)
 }
 
-func SplitList(s string) []string {
-	var out []string
-	for p := range strings.SplitSeq(s, ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-// ParseUint8 parses a decimal unsigned 8-bit integer. The function trims the
-// surrounding space. It rejects a sign, a prefix, an underscore, and a value
-// above 255. The typed loader getters do not reject these forms. They go through
-// a cast that guesses the base and truncates a value that does not fit.
-func ParseUint8(s string) (uint8, error) {
-	value, err := strconv.ParseUint(strings.TrimSpace(s), 10, 8)
-	if err != nil {
-		return 0, errors.New("must be a decimal integer in 0..255")
-	}
-	return uint8(value), nil
-}
-
 func defaultLoader(path string) (Loader, error) {
 	v := viper.New()
 	v.AutomaticEnv()
 	if len(path) == 0 {
-		return v, nil
+		return NewViperLoader(v), nil
 	}
 
 	// SetConfigFile reads the exact file at path and gets the format from its extension.
@@ -83,7 +60,7 @@ func defaultLoader(path string) (Loader, error) {
 
 	// Watch config dynamically
 	v.WatchConfig()
-	return v, nil
+	return NewViperLoader(v), nil
 }
 
 func findPath(serviceName string, env Env) (string, error) {

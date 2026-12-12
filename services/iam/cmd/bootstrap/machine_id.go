@@ -36,10 +36,20 @@ func resolveMachineID(
 	if !loader.IsSet(serviceIDKey) {
 		return 0, fmt.Errorf("%s is required", serviceIDKey)
 	}
-	serviceID := loader.GetUint64(serviceIDKey)
+	serviceID, err := loader.GetUint64(serviceIDKey)
+	if err != nil {
+		return 0, err
+	}
 
 	if loader.IsSet(instanceIDKey) {
-		id, err := generator.MachineID(serviceID, loader.GetUint64(instanceIDKey))
+		var instanceID uint64
+		instanceID, err = loader.GetUint64(instanceIDKey)
+		if err != nil {
+			return 0, err
+		}
+
+		var id uint64
+		id, err = generator.MachineID(serviceID, instanceID)
 		if err != nil {
 			return 0, fmt.Errorf("%s: %w", instanceIDKey, err)
 		}

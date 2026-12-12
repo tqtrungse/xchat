@@ -15,6 +15,7 @@ import (
 	"xchat/services/internal/shared/ticket"
 	"xchat/services/internal/shared/ticket/tickettest"
 
+	"xchat/pkg/config"
 	slicepool "xchat/pkg/pool/slice"
 	secretmocks "xchat/pkg/secret/mocks"
 
@@ -107,7 +108,11 @@ func TestLoadTicketSignerSignsWithCurrentKey(t *testing.T) {
 			nil,
 		)
 
-	signer, err := loadTicketSigner(t.Context(), newTicketSigningLoader(), reader)
+	signer, err := loadTicketSigner(
+		t.Context(),
+		config.NewViperLoader(newTicketSigningLoader()),
+		reader,
+	)
 	require.NoError(t, err)
 	requireSignsWith(t, signer, seed)
 }
@@ -137,14 +142,21 @@ func TestLoadTicketSignerFails(t *testing.T) {
 			key:        "TICKET_SIGNING_KEY_ID",
 			value:      "0x02",
 			expectRead: false,
-			wantErr:    "invalid TICKET_SIGNING_KEY_ID",
+			wantErr:    "TICKET_SIGNING_KEY_ID: must be a decimal integer in 0..255",
 		},
 		{
 			name:       "key ID is out of range",
 			key:        "TICKET_SIGNING_KEY_ID",
 			value:      "257",
 			expectRead: false,
-			wantErr:    "invalid TICKET_SIGNING_KEY_ID",
+			wantErr:    "TICKET_SIGNING_KEY_ID: must be a decimal integer in 0..255",
+		},
+		{
+			name:       "key ID is empty",
+			key:        "TICKET_SIGNING_KEY_ID",
+			value:      "",
+			expectRead: false,
+			wantErr:    "TICKET_SIGNING_KEY_ID: value must not be empty",
 		},
 		{
 			// The base is 10, so the value is version 10 and not octal 8.
@@ -193,7 +205,7 @@ func TestLoadTicketSignerFails(t *testing.T) {
 					Return(test.secretValue, nil)
 			}
 
-			signer, err := loadTicketSigner(t.Context(), loader, reader)
+			signer, err := loadTicketSigner(t.Context(), config.NewViperLoader(loader), reader)
 			require.ErrorContains(t, err, test.wantErr)
 			require.Nil(t, signer)
 			require.NotContains(t, err.Error(), oldValue, "an error must not contain a seed")

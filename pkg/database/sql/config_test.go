@@ -35,7 +35,7 @@ func TestConfigLoadDefaults(t *testing.T) {
 	}
 
 	t.Run("unset keys", func(t *testing.T) {
-		dbConfig, err := LoadConfig(requiredLoader())
+		dbConfig, err := LoadConfig(config.NewViperLoader(requiredLoader()))
 		require.NoError(t, err)
 		require.Equal(t, want, dbConfig)
 	})
@@ -50,10 +50,18 @@ func TestConfigLoadRequiredFields(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			l := requiredLoader()
 			l.Set(key, " ")
-			_, err := LoadConfig(l)
+			_, err := LoadConfig(config.NewViperLoader(l))
 			require.EqualError(t, err, key+" is required")
 		})
 	}
+
+	t.Run("empty value", func(t *testing.T) {
+		l := requiredLoader()
+		l.Set("SQL_DATABASE_USER", "")
+
+		_, err := LoadConfig(config.NewViperLoader(l))
+		require.EqualError(t, err, "SQL_DATABASE_USER is required")
+	})
 
 	t.Run("nil loader", func(t *testing.T) {
 		_, err := LoadConfig(nil)
@@ -61,11 +69,64 @@ func TestConfigLoadRequiredFields(t *testing.T) {
 	})
 }
 
+func TestConfigLoadRejectsEmptyValue(t *testing.T) {
+	l := requiredLoader()
+	l.Set("SQL_DATABASE_READ_TIMEOUT", "")
+
+	_, err := LoadConfig(config.NewViperLoader(l))
+	require.ErrorContains(t, err, "SQL_DATABASE_READ_TIMEOUT: value must not be empty")
+}
+
+func TestConfigLoadRejectsWrongType(t *testing.T) {
+	l := requiredLoader()
+	l.Set("SQL_DATABASE_DIAL_TIMEOUT", "not-a-duration")
+
+	_, err := LoadConfig(config.NewViperLoader(l))
+	require.ErrorContains(t, err, "SQL_DATABASE_DIAL_TIMEOUT:")
+}
+
 func TestPoolConfigLoadDefaults(t *testing.T) {
-	for _, loader := range []config.Loader{nil, viper.New()} {
-		poolConfig := loadPoolConfig(loader)
+	for _, loader := range []config.Loader{nil, config.NewViperLoader(viper.New())} {
+		poolConfig, err := loadPoolConfig(loader)
+		require.NoError(t, err)
 		require.Equal(t, PoolConfig{}, poolConfig)
 	}
+}
+
+func TestPoolConfigLoadRejectsEmptyValue(t *testing.T) {
+	l := viper.New()
+	l.Set("SQL_DATABASE_MAX_OPEN_CONNS", "")
+
+	_, err := loadPoolConfig(config.NewViperLoader(l))
+	require.ErrorContains(t, err, "SQL_DATABASE_MAX_OPEN_CONNS: value must not be empty")
+}
+
+func TestPoolConfigLoadRejectsWrongType(t *testing.T) {
+	l := viper.New()
+	l.Set("SQL_DATABASE_MAX_OPEN_CONNS", "not-a-number")
+
+	_, err := loadPoolConfig(config.NewViperLoader(l))
+	require.ErrorContains(t, err, "SQL_DATABASE_MAX_OPEN_CONNS:")
+}
+
+func TestConfigLoadTrimsValues(t *testing.T) {
+	l := requiredLoader()
+	l.Set("SQL_DATABASE_USER", " user ")
+	l.Set("SQL_DATABASE_PRIMARY_ADDRESS", " primary:3306 ")
+
+	dbConfig, err := LoadConfig(config.NewViperLoader(l))
+	require.NoError(t, err)
+	require.Equal(t, "user", dbConfig.User)
+	require.Equal(t, "primary:3306", dbConfig.PrimaryAddr)
+}
+
+func TestConfigLoadReplicaAddresses(t *testing.T) {
+	l := requiredLoader()
+	l.Set("SQL_DATABASE_REPLICA_ADDRESSES", " replica-1:3306, replica-2:3306 ")
+
+	dbConfig, err := LoadConfig(config.NewViperLoader(l))
+	require.NoError(t, err)
+	require.Equal(t, []string{"replica-1:3306", "replica-2:3306"}, dbConfig.ReplicaAddrs)
 }
 
 func TestConfigLoadPreservesExplicitValues(t *testing.T) {
@@ -73,7 +134,7 @@ func TestConfigLoadPreservesExplicitValues(t *testing.T) {
 	l.Set("SQL_DATABASE_MAX_OPEN_CONNS", 8)
 	l.Set("SQL_DATABASE_MAX_IDLE_CONNS", 0)
 
-	dbConfig, err := LoadConfig(l)
+	dbConfig, err := LoadConfig(config.NewViperLoader(l))
 	require.NoError(t, err)
 	require.Equal(t, 8, dbConfig.Pool.MaxOpenConns)
 	require.Zero(t, dbConfig.Pool.MaxIdleConns)
@@ -128,7 +189,7 @@ func TestConfigLoadTimeoutOverrides(t *testing.T) {
 			loader.Set("SQL_DATABASE_WRITE_TIMEOUT", tc.value)
 			loader.Set("SQL_DATABASE_SLOW_THRESHOLD", tc.value)
 
-			dbConfig, err := LoadConfig(loader)
+			dbConfig, err := LoadConfig(config.NewViperLoader(loader))
 			require.NoError(t, err)
 			require.Equal(t, tc.want(defaults.DialTimeout), dbConfig.DialTimeout)
 			require.Equal(t, tc.want(defaults.ReadTimeout), dbConfig.ReadTimeout)
@@ -142,7 +203,7 @@ func TestConfigLoadPartialTimeoutOverride(t *testing.T) {
 	loader := requiredLoader()
 	loader.Set("SQL_DATABASE_READ_TIMEOUT", "30s")
 
-	dbConfig, err := LoadConfig(loader)
+	dbConfig, err := LoadConfig(config.NewViperLoader(loader))
 	require.NoError(t, err)
 	require.Equal(t, 3*time.Second, dbConfig.DialTimeout)
 	require.Equal(t, 30*time.Second, dbConfig.ReadTimeout)
@@ -156,7 +217,7 @@ func TestConfigLoadTimeoutsFromEnvironment(t *testing.T) {
 	loader := requiredLoader()
 	loader.AutomaticEnv()
 
-	dbConfig, err := LoadConfig(loader)
+	dbConfig, err := LoadConfig(config.NewViperLoader(loader))
 	require.NoError(t, err)
 	require.Equal(t, 3*time.Second, dbConfig.DialTimeout)
 	require.Equal(t, 20*time.Second, dbConfig.ReadTimeout)

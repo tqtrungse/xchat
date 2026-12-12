@@ -29,12 +29,13 @@ func TestConfigLoadDefaults(t *testing.T) {
 		},
 		{
 			name:   "unset keys",
-			loader: viper.New(),
+			loader: config.NewViperLoader(viper.New()),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			config := LoadConfig(tc.loader)
-			require.Equal(t, defaultConfig, config)
+			got, err := LoadConfig(tc.loader)
+			require.NoError(t, err)
+			require.Equal(t, defaultConfig, got)
 		})
 	}
 }
@@ -45,9 +46,26 @@ func TestConfigLoadPreservesExplicitValues(t *testing.T) {
 	l.Set("LOGGER_FLUSH_INTERVAL", "1s")
 	l.Set("LOGGER_DISABLE_SAMPLING", true)
 
-	config := LoadConfig(l)
-	require.Equal(t, 32, config.QueueSize)
-	require.Equal(t, time.Second, config.FlushInterval)
-	require.True(t, config.DisableSampling)
-	require.Equal(t, defaultBufferSize, config.BufferSize)
+	got, err := LoadConfig(config.NewViperLoader(l))
+	require.NoError(t, err)
+	require.Equal(t, 32, got.QueueSize)
+	require.Equal(t, time.Second, got.FlushInterval)
+	require.True(t, got.DisableSampling)
+	require.Equal(t, defaultBufferSize, got.BufferSize)
+}
+
+func TestConfigLoadRejectsEmptyValue(t *testing.T) {
+	l := viper.New()
+	l.Set("LOGGER_QUEUE_SIZE", "")
+
+	_, err := LoadConfig(config.NewViperLoader(l))
+	require.ErrorContains(t, err, "LOGGER_QUEUE_SIZE: value must not be empty")
+}
+
+func TestConfigLoadRejectsWrongType(t *testing.T) {
+	l := viper.New()
+	l.Set("LOGGER_QUEUE_SIZE", "not-a-number")
+
+	_, err := LoadConfig(config.NewViperLoader(l))
+	require.ErrorContains(t, err, "LOGGER_QUEUE_SIZE:")
 }

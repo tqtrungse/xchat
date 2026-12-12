@@ -41,11 +41,12 @@ func (m *MockLoader) EXPECT() *MockLoaderMockRecorder {
 }
 
 // GetBool mocks base method.
-func (m *MockLoader) GetBool(key string) bool {
+func (m *MockLoader) GetBool(key string) (bool, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetBool", key)
 	ret0, _ := ret[0].(bool)
-	return ret0
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // GetBool indicates an expected call of GetBool.
@@ -55,11 +56,12 @@ func (mr *MockLoaderMockRecorder) GetBool(key any) *gomock.Call {
 }
 
 // GetDuration mocks base method.
-func (m *MockLoader) GetDuration(key string) time.Duration {
+func (m *MockLoader) GetDuration(key string) (time.Duration, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetDuration", key)
 	ret0, _ := ret[0].(time.Duration)
-	return ret0
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // GetDuration indicates an expected call of GetDuration.
@@ -69,11 +71,12 @@ func (mr *MockLoaderMockRecorder) GetDuration(key any) *gomock.Call {
 }
 
 // GetFloat64 mocks base method.
-func (m *MockLoader) GetFloat64(key string) float64 {
+func (m *MockLoader) GetFloat64(key string) (float64, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetFloat64", key)
 	ret0, _ := ret[0].(float64)
-	return ret0
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // GetFloat64 indicates an expected call of GetFloat64.
@@ -83,11 +86,12 @@ func (mr *MockLoaderMockRecorder) GetFloat64(key any) *gomock.Call {
 }
 
 // GetInt mocks base method.
-func (m *MockLoader) GetInt(key string) int {
+func (m *MockLoader) GetInt(key string) (int, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetInt", key)
 	ret0, _ := ret[0].(int)
-	return ret0
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // GetInt indicates an expected call of GetInt.
@@ -97,11 +101,12 @@ func (mr *MockLoaderMockRecorder) GetInt(key any) *gomock.Call {
 }
 
 // GetString mocks base method.
-func (m *MockLoader) GetString(key string) string {
+func (m *MockLoader) GetString(key string) (string, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetString", key)
 	ret0, _ := ret[0].(string)
-	return ret0
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // GetString indicates an expected call of GetString.
@@ -110,12 +115,28 @@ func (mr *MockLoaderMockRecorder) GetString(key any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetString", reflect.TypeOf((*MockLoader)(nil).GetString), key)
 }
 
+// GetStringTrimmed mocks base method.
+func (m *MockLoader) GetStringTrimmed(key string) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetStringTrimmed", key)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetStringTrimmed indicates an expected call of GetStringTrimmed.
+func (mr *MockLoaderMockRecorder) GetStringTrimmed(key any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetStringTrimmed", reflect.TypeOf((*MockLoader)(nil).GetStringTrimmed), key)
+}
+
 // GetTime mocks base method.
-func (m *MockLoader) GetTime(key string) time.Time {
+func (m *MockLoader) GetTime(key string) (time.Time, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetTime", key)
 	ret0, _ := ret[0].(time.Time)
-	return ret0
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // GetTime indicates an expected call of GetTime.
@@ -125,11 +146,12 @@ func (mr *MockLoaderMockRecorder) GetTime(key any) *gomock.Call {
 }
 
 // GetUint16 mocks base method.
-func (m *MockLoader) GetUint16(key string) uint16 {
+func (m *MockLoader) GetUint16(key string) (uint16, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetUint16", key)
 	ret0, _ := ret[0].(uint16)
-	return ret0
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // GetUint16 indicates an expected call of GetUint16.
@@ -139,11 +161,12 @@ func (mr *MockLoaderMockRecorder) GetUint16(key any) *gomock.Call {
 }
 
 // GetUint32 mocks base method.
-func (m *MockLoader) GetUint32(key string) uint32 {
+func (m *MockLoader) GetUint32(key string) (uint32, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetUint32", key)
 	ret0, _ := ret[0].(uint32)
-	return ret0
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // GetUint32 indicates an expected call of GetUint32.
@@ -153,17 +176,33 @@ func (mr *MockLoaderMockRecorder) GetUint32(key any) *gomock.Call {
 }
 
 // GetUint64 mocks base method.
-func (m *MockLoader) GetUint64(key string) uint64 {
+func (m *MockLoader) GetUint64(key string) (uint64, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetUint64", key)
 	ret0, _ := ret[0].(uint64)
-	return ret0
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // GetUint64 indicates an expected call of GetUint64.
 func (mr *MockLoaderMockRecorder) GetUint64(key any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUint64", reflect.TypeOf((*MockLoader)(nil).GetUint64), key)
+}
+
+// GetUint8 mocks base method.
+func (m *MockLoader) GetUint8(key string) (uint8, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetUint8", key)
+	ret0, _ := ret[0].(uint8)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetUint8 indicates an expected call of GetUint8.
+func (mr *MockLoaderMockRecorder) GetUint8(key any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUint8", reflect.TypeOf((*MockLoader)(nil).GetUint8), key)
 }
 
 // IsSet mocks base method.
@@ -178,4 +217,19 @@ func (m *MockLoader) IsSet(key string) bool {
 func (mr *MockLoaderMockRecorder) IsSet(key any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsSet", reflect.TypeOf((*MockLoader)(nil).IsSet), key)
+}
+
+// ListStrings mocks base method.
+func (m *MockLoader) ListStrings(name, sep string) ([]string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListStrings", name, sep)
+	ret0, _ := ret[0].([]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListStrings indicates an expected call of ListStrings.
+func (mr *MockLoaderMockRecorder) ListStrings(name, sep any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListStrings", reflect.TypeOf((*MockLoader)(nil).ListStrings), name, sep)
 }

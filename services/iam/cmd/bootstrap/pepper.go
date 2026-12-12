@@ -41,9 +41,9 @@ func loadPasswordPeppers(
 		return nil, 0, fmt.Errorf("%s is required", passwordPepperCurrentKey)
 	}
 
-	currentVersion, err := config.ParseUint8(loader.GetString(passwordPepperCurrentKey))
+	currentVersion, err := loader.GetUint8(passwordPepperCurrentKey)
 	if err != nil {
-		return nil, 0, fmt.Errorf("%s: %w", passwordPepperCurrentKey, err)
+		return nil, 0, err
 	}
 	if currentVersion == 0 {
 		return nil, 0, fmt.Errorf("%s must be in 1..255", passwordPepperCurrentKey)

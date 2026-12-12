@@ -87,20 +87,48 @@ type Config struct {
 }
 
 // LoadConfig reads the sink settings from loader and applies defaults. A nil loader
-// is an empty source.
-func LoadConfig(loader config.Loader) Config {
+// is an empty source. LoadConfig returns an error if a value has a wrong type.
+func LoadConfig(loader config.Loader) (Config, error) {
 	var c Config
 	if loader != nil {
-		c.QueueSize = loader.GetInt("LOGGER_QUEUE_SIZE")
-		c.BufferSize = loader.GetInt("LOGGER_BUFFER_SIZE")
-		c.FlushInterval = loader.GetDuration("LOGGER_FLUSH_INTERVAL")
-		c.SyncTimeout = loader.GetDuration("LOGGER_SYNC_TIMEOUT")
-		c.SampleFirst = loader.GetInt("LOGGER_SAMPLE_FIRST")
-		c.SampleThereafter = loader.GetInt("LOGGER_SAMPLE_THEREAFTER")
-		c.DisableSampling = loader.GetBool("LOGGER_DISABLE_SAMPLING")
+		var err error
+		c.QueueSize, err = loader.GetInt("LOGGER_QUEUE_SIZE")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.BufferSize, err = loader.GetInt("LOGGER_BUFFER_SIZE")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.FlushInterval, err = loader.GetDuration("LOGGER_FLUSH_INTERVAL")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.SyncTimeout, err = loader.GetDuration("LOGGER_SYNC_TIMEOUT")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.SampleFirst, err = loader.GetInt("LOGGER_SAMPLE_FIRST")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.SampleThereafter, err = loader.GetInt("LOGGER_SAMPLE_THEREAFTER")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.DisableSampling, err = loader.GetBool("LOGGER_DISABLE_SAMPLING")
+		if err != nil {
+			return Config{}, err
+		}
 	}
 	c.applyDefault()
-	return c
+	return c, nil
 }
 
 // applyDefault puts the default value in each field that is zero or

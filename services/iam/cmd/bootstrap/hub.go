@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 	"syscall"
 
 	"xchat/services/internal/shared/hub"
@@ -32,7 +31,10 @@ func loadHubEndpoint(loader config.Loader) (*hub.Descriptor, error) {
 		return nil, errors.New("config loader is nil")
 	}
 
-	path := strings.TrimSpace(loader.GetString("HUB_NOISE_DESCRIPTOR_FILE"))
+	path, err := loader.GetStringTrimmed("HUB_NOISE_DESCRIPTOR_FILE")
+	if err != nil {
+		return nil, err
+	}
 	if len(path) == 0 {
 		return nil, errors.New("HUB_NOISE_DESCRIPTOR_FILE is required")
 	}

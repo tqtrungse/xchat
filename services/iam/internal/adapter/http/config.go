@@ -7,7 +7,6 @@ package http
 
 import (
 	"errors"
-	"strings"
 	"time"
 
 	"xchat/pkg/config"
@@ -99,26 +98,77 @@ type Config struct {
 
 // LoadConfig reads HTTP, TLS certificate, and OIDC settings and applies server defaults.
 // A negative timeout disables that timeout.
-// A nil loader is an empty source. LoadConfig returns an error if a required field is empty.
+// A nil loader is an empty source. LoadConfig returns an error if a required field is
+// empty or a value has a wrong type.
 func LoadConfig(loader config.Loader) (Config, error) {
-	var c Config
+	var (
+		c   Config
+		err error
+	)
 	if loader != nil {
-		c.Addr = strings.TrimSpace(loader.GetString("HTTP_SERVER_ADDR"))
-		c.CertFile = strings.TrimSpace(loader.GetString("HTTP_SERVER_CERT_FILE"))
-		c.KeyFile = strings.TrimSpace(loader.GetString("HTTP_SERVER_KEY_FILE"))
-		c.ReadHeaderTimeout = loader.GetDuration("HTTP_READ_HEADER_TIMEOUT")
-		c.ReadTimeout = loader.GetDuration("HTTP_READ_TIMEOUT")
-		c.WriteTimeout = loader.GetDuration("HTTP_WRITE_TIMEOUT")
-		c.IdleTimeout = loader.GetDuration("HTTP_IDLE_TIMEOUT")
-		c.MaxHeaderBytes = loader.GetInt("HTTP_MAX_HEADER_BYTES")
-		c.OIDCIssuer = strings.TrimSpace(loader.GetString("HTTP_SERVER_OIDC_ISSUER"))
-		c.OIDCAudience = strings.TrimSpace(loader.GetString("HTTP_SERVER_OIDC_AUDIENCE"))
-		c.OIDCJWKSURL = strings.TrimSpace(loader.GetString("HTTP_SERVER_OIDC_JWKS_URL"))
-		c.BearerRealm = strings.TrimSpace(loader.GetString("HTTP_SERVER_BEARER_REALM"))
+		c.Addr, err = loader.GetStringTrimmed("HTTP_SERVER_ADDR")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.CertFile, err = loader.GetStringTrimmed("HTTP_SERVER_CERT_FILE")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.KeyFile, err = loader.GetStringTrimmed("HTTP_SERVER_KEY_FILE")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.ReadHeaderTimeout, err = loader.GetDuration("HTTP_READ_HEADER_TIMEOUT")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.ReadTimeout, err = loader.GetDuration("HTTP_READ_TIMEOUT")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.WriteTimeout, err = loader.GetDuration("HTTP_WRITE_TIMEOUT")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.IdleTimeout, err = loader.GetDuration("HTTP_IDLE_TIMEOUT")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.MaxHeaderBytes, err = loader.GetInt("HTTP_MAX_HEADER_BYTES")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.OIDCIssuer, err = loader.GetStringTrimmed("HTTP_SERVER_OIDC_ISSUER")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.OIDCAudience, err = loader.GetStringTrimmed("HTTP_SERVER_OIDC_AUDIENCE")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.OIDCJWKSURL, err = loader.GetStringTrimmed("HTTP_SERVER_OIDC_JWKS_URL")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.BearerRealm, err = loader.GetStringTrimmed("HTTP_SERVER_BEARER_REALM")
+		if err != nil {
+			return Config{}, err
+		}
 	}
 	c.applyDefault()
 
-	err := c.validate()
+	err = c.validate()
 	if err != nil {
 		return Config{}, err
 	}

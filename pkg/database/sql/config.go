@@ -7,7 +7,6 @@ package sql
 
 import (
 	"errors"
-	"strings"
 	"time"
 
 	"xchat/pkg/config"
@@ -81,25 +80,71 @@ type Config struct {
 }
 
 // LoadConfig reads the database settings from loader and applies defaults. A nil
-// loader is an empty source. LoadConfig returns an error if a required field is empty.
+// loader is an empty source. LoadConfig returns an error if a required field is
+// empty or a value has a wrong type.
 func LoadConfig(loader config.Loader) (Config, error) {
-	var c Config
+	var (
+		c   Config
+		err error
+	)
 	if loader != nil {
-		c.User = strings.TrimSpace(loader.GetString("SQL_DATABASE_USER"))
-		c.Password = loader.GetString("SQL_DATABASE_PASSWORD")
-		c.DBName = strings.TrimSpace(loader.GetString("SQL_DATABASE_NAME"))
-		c.PrimaryAddr = strings.TrimSpace(loader.GetString("SQL_DATABASE_PRIMARY_ADDRESS"))
-		c.ReplicaAddrs = config.SplitList(loader.GetString("SQL_DATABASE_REPLICA_ADDRESSES"))
-		c.LogParameters = loader.GetBool("SQL_DATABASE_LOG_PARAMETERS")
-		c.DialTimeout = loader.GetDuration("SQL_DATABASE_DIAL_TIMEOUT")
-		c.ReadTimeout = loader.GetDuration("SQL_DATABASE_READ_TIMEOUT")
-		c.WriteTimeout = loader.GetDuration("SQL_DATABASE_WRITE_TIMEOUT")
-		c.SlowThreshold = loader.GetDuration("SQL_DATABASE_SLOW_THRESHOLD")
+		c.User, err = loader.GetStringTrimmed("SQL_DATABASE_USER")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.Password, err = loader.GetString("SQL_DATABASE_PASSWORD")
+		if err != nil {
+			return Config{}, err
+		}
+		c.DBName, err = loader.GetStringTrimmed("SQL_DATABASE_NAME")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.PrimaryAddr, err = loader.GetStringTrimmed("SQL_DATABASE_PRIMARY_ADDRESS")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.ReplicaAddrs, err = loader.ListStrings("SQL_DATABASE_REPLICA_ADDRESSES", ",")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.LogParameters, err = loader.GetBool("SQL_DATABASE_LOG_PARAMETERS")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.DialTimeout, err = loader.GetDuration("SQL_DATABASE_DIAL_TIMEOUT")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.ReadTimeout, err = loader.GetDuration("SQL_DATABASE_READ_TIMEOUT")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.WriteTimeout, err = loader.GetDuration("SQL_DATABASE_WRITE_TIMEOUT")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.SlowThreshold, err = loader.GetDuration("SQL_DATABASE_SLOW_THRESHOLD")
+		if err != nil {
+			return Config{}, err
+		}
 	}
 	c.applyDefault()
 
-	c.Pool = loadPoolConfig(loader)
-	err := c.validate()
+	c.Pool, err = loadPoolConfig(loader)
+	if err != nil {
+		return Config{}, err
+	}
+
+	err = c.validate()
 	if err != nil {
 		return Config{}, err
 	}
@@ -174,13 +219,32 @@ type PoolConfig struct {
 
 // loadPoolConfig reads the pool settings from loader. A nil loader is an empty
 // source. The zero value of each field is the default of database/sql.
-func loadPoolConfig(loader config.Loader) PoolConfig {
+func loadPoolConfig(loader config.Loader) (PoolConfig, error) {
 	var c PoolConfig
-	if loader != nil {
-		c.MaxOpenConns = loader.GetInt("SQL_DATABASE_MAX_OPEN_CONNS")
-		c.MaxIdleConns = loader.GetInt("SQL_DATABASE_MAX_IDLE_CONNS")
-		c.ConnMaxLifetime = loader.GetDuration("SQL_DATABASE_CONN_MAX_LIFETIME")
-		c.ConnMaxIdleTime = loader.GetDuration("SQL_DATABASE_CONN_MAX_IDLE_TIME")
+	if loader == nil {
+		return c, nil
 	}
-	return c
+
+	var err error
+	c.MaxOpenConns, err = loader.GetInt("SQL_DATABASE_MAX_OPEN_CONNS")
+	if err != nil {
+		return PoolConfig{}, err
+	}
+
+	c.MaxIdleConns, err = loader.GetInt("SQL_DATABASE_MAX_IDLE_CONNS")
+	if err != nil {
+		return PoolConfig{}, err
+	}
+
+	c.ConnMaxLifetime, err = loader.GetDuration("SQL_DATABASE_CONN_MAX_LIFETIME")
+	if err != nil {
+		return PoolConfig{}, err
+	}
+
+	c.ConnMaxIdleTime, err = loader.GetDuration("SQL_DATABASE_CONN_MAX_IDLE_TIME")
+	if err != nil {
+		return PoolConfig{}, err
+	}
+
+	return c, nil
 }

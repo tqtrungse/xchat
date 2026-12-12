@@ -7,6 +7,7 @@ package bootstrap
 
 import (
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -32,30 +33,56 @@ func writeHubDescriptor(t *testing.T) string {
 }
 
 // newMockLoader gives a config.Loader mock that reads from values. An absent
-// key or a value that does not parse gives the zero value, as viper does.
+// key or a value that does not parse gives the zero value and no error.
 func newMockLoader(controller *gomock.Controller, values map[string]string) *configmocks.MockLoader {
 	loader := configmocks.NewMockLoader(controller)
 	loader.EXPECT().IsSet(gomock.Any()).DoAndReturn(func(key string) bool {
 		_, exists := values[key]
 		return exists
 	}).AnyTimes()
-	loader.EXPECT().GetString(gomock.Any()).DoAndReturn(func(key string) string {
-		return values[key]
+	loader.EXPECT().GetString(gomock.Any()).DoAndReturn(func(key string) (string, error) {
+		return values[key], nil
 	}).AnyTimes()
-	loader.EXPECT().GetInt(gomock.Any()).DoAndReturn(func(key string) int {
+	loader.EXPECT().GetStringTrimmed(gomock.Any()).DoAndReturn(func(key string) (string, error) {
+		return strings.TrimSpace(values[key]), nil
+	}).AnyTimes()
+	loader.EXPECT().GetUint8(gomock.Any()).DoAndReturn(func(key string) (uint8, error) {
+		text, exists := values[key]
+		if !exists {
+			return 0, nil
+		}
+		if strings.TrimSpace(text) == "" {
+			return 0, fmt.Errorf("%s: value must not be empty", key)
+		}
+		value, err := strconv.ParseUint(text, 10, 8)
+		if err != nil {
+			return 0, fmt.Errorf("%s: must be a decimal integer in 0..255", key)
+		}
+		return uint8(value), nil
+	}).AnyTimes()
+	loader.EXPECT().GetInt(gomock.Any()).DoAndReturn(func(key string) (int, error) {
 		value, _ := strconv.Atoi(values[key])
-		return value
+		return value, nil
 	}).AnyTimes()
-	loader.EXPECT().GetUint64(gomock.Any()).DoAndReturn(func(key string) uint64 {
+	loader.EXPECT().GetUint64(gomock.Any()).DoAndReturn(func(key string) (uint64, error) {
 		value, _ := strconv.ParseUint(values[key], 10, 64)
-		return value
+		return value, nil
 	}).AnyTimes()
-	loader.EXPECT().GetBool(gomock.Any()).DoAndReturn(func(string) bool {
-		return false
+	loader.EXPECT().GetBool(gomock.Any()).DoAndReturn(func(string) (bool, error) {
+		return false, nil
 	}).AnyTimes()
-	loader.EXPECT().GetDuration(gomock.Any()).DoAndReturn(func(key string) time.Duration {
+	loader.EXPECT().GetDuration(gomock.Any()).DoAndReturn(func(key string) (time.Duration, error) {
 		value, _ := time.ParseDuration(values[key])
-		return value
+		return value, nil
+	}).AnyTimes()
+	loader.EXPECT().ListStrings(gomock.Any(), gomock.Any()).DoAndReturn(func(name, sep string) ([]string, error) {
+		var items []string
+		for _, item := range strings.Split(values[name], sep) {
+			if item = strings.TrimSpace(item); item != "" {
+				items = append(items, item)
+			}
+		}
+		return items, nil
 	}).AnyTimes()
 	return loader
 }
@@ -132,7 +159,7 @@ func TestBuildRoutesFailsBeforeOpeningTheDatabase(t *testing.T) {
 		{
 			name:    "missing ticket signing key ID",
 			values:  merge(database, machine),
-			wantErr: "invalid TICKET_SIGNING_KEY_ID",
+			wantErr: "invalid TICKET_SIGNING_KEY_ID: must be in 1..255",
 		},
 		{
 			name:    "missing ticket signing secret ID",

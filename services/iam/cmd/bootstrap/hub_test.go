@@ -16,6 +16,8 @@ import (
 
 	"xchat/services/internal/shared/hub"
 
+	"xchat/pkg/config"
+
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
@@ -143,7 +145,7 @@ func TestLoadHubEndpoint(t *testing.T) {
 			loader := viper.New()
 			loader.Set("HUB_NOISE_DESCRIPTOR_FILE", path)
 
-			descriptor, err := loadHubEndpoint(loader)
+			descriptor, err := loadHubEndpoint(config.NewViperLoader(loader))
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
 				require.Nil(t, descriptor)
@@ -156,7 +158,7 @@ func TestLoadHubEndpoint(t *testing.T) {
 	}
 
 	t.Run("missing path", func(t *testing.T) {
-		descriptor, err := loadHubEndpoint(viper.New())
+		descriptor, err := loadHubEndpoint(config.NewViperLoader(viper.New()))
 		require.Error(t, err)
 		require.Nil(t, descriptor)
 	})

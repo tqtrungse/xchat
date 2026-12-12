@@ -33,9 +33,9 @@ func loadTicketSigner(
 	loader config.Loader,
 	reader secret.Reader,
 ) (*crypto.TicketSigner, error) {
-	id, err := config.ParseUint8(loader.GetString(ticketSigningKeyIDKey))
+	id, err := loader.GetUint8(ticketSigningKeyIDKey)
 	if err != nil {
-		return nil, fmt.Errorf("invalid %s: %w", ticketSigningKeyIDKey, err)
+		return nil, err
 	}
 	if id == 0 {
 		return nil, fmt.Errorf("invalid %s: must be in 1..255", ticketSigningKeyIDKey)

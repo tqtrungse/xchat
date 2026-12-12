@@ -81,8 +81,13 @@ func buildRoutes(
 		return nil, nil, fmt.Errorf("failed to create the password hasher: %w", err)
 	}
 
-	routeConfig := route.LoadConfig(loader)
-	if err = routeConfig.Validate(); err != nil {
+	routeConfig, err := route.LoadConfig(loader)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to load route config: %w", err)
+	}
+
+	err = routeConfig.Validate()
+	if err != nil {
 		return nil, nil, fmt.Errorf("invalid route config: %w", err)
 	}
 

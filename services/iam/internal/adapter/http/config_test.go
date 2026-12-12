@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"xchat/pkg/config"
+
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
@@ -40,9 +42,9 @@ func TestConfigLoadDefaults(t *testing.T) {
 	}
 
 	t.Run("unset keys", func(t *testing.T) {
-		config, err := LoadConfig(requiredLoader())
+		got, err := LoadConfig(config.NewViperLoader(requiredLoader()))
 		require.NoError(t, err)
-		require.Equal(t, want, config)
+		require.Equal(t, want, got)
 	})
 }
 
@@ -86,10 +88,18 @@ func TestConfigLoadRequiredFields(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			l := requiredLoader()
 			l.Set(tc.missing, " ")
-			_, err := LoadConfig(l)
+			_, err := LoadConfig(config.NewViperLoader(l))
 			require.EqualError(t, err, tc.wantErr)
 		})
 	}
+
+	t.Run("empty value", func(t *testing.T) {
+		l := requiredLoader()
+		l.Set("HTTP_SERVER_ADDR", "")
+
+		_, err := LoadConfig(config.NewViperLoader(l))
+		require.EqualError(t, err, "HTTP_SERVER_ADDR is required")
+	})
 
 	t.Run("nil loader", func(t *testing.T) {
 		_, err := LoadConfig(nil)
@@ -138,14 +148,14 @@ func TestConfigLoadTimeouts(t *testing.T) {
 				l.Set(key, tc.value)
 			}
 
-			config, err := LoadConfig(l)
+			httpConfig, err := LoadConfig(config.NewViperLoader(l))
 			require.NoError(t, err)
 
 			got := []time.Duration{
-				config.ReadHeaderTimeout,
-				config.ReadTimeout,
-				config.WriteTimeout,
-				config.IdleTimeout,
+				httpConfig.ReadHeaderTimeout,
+				httpConfig.ReadTimeout,
+				httpConfig.WriteTimeout,
+				httpConfig.IdleTimeout,
 			}
 			for i, def := range defaults {
 				require.Equal(t, tc.want(def), got[i], keys[i])
@@ -158,9 +168,9 @@ func TestConfigLoadPreservesExplicitMaxHeaderBytes(t *testing.T) {
 	l := requiredLoader()
 	l.Set("HTTP_MAX_HEADER_BYTES", 32768)
 
-	config, err := LoadConfig(l)
+	got, err := LoadConfig(config.NewViperLoader(l))
 	require.NoError(t, err)
-	require.Equal(t, 32768, config.MaxHeaderBytes)
+	require.Equal(t, 32768, got.MaxHeaderBytes)
 }
 
 func TestConfigLoadBearerRealm(t *testing.T) {
@@ -184,9 +194,9 @@ func TestConfigLoadBearerRealm(t *testing.T) {
 			l := requiredLoader()
 			l.Set("HTTP_SERVER_BEARER_REALM", tc.value)
 
-			config, err := LoadConfig(l)
+			got, err := LoadConfig(config.NewViperLoader(l))
 			require.NoError(t, err)
-			require.Equal(t, tc.want, config.BearerRealm)
+			require.Equal(t, tc.want, got.BearerRealm)
 		})
 	}
 }
@@ -196,21 +206,37 @@ func TestConfigLoadNegativeTimeoutFromEnvironment(t *testing.T) {
 	l := requiredLoader()
 	l.AutomaticEnv()
 
-	config, err := LoadConfig(l)
+	got, err := LoadConfig(config.NewViperLoader(l))
 	require.NoError(t, err)
-	require.Equal(t, -time.Second, config.ReadTimeout)
-	require.Equal(t, 30*time.Second, config.WriteTimeout)
+	require.Equal(t, -time.Second, got.ReadTimeout)
+	require.Equal(t, 30*time.Second, got.WriteTimeout)
+}
+
+func TestConfigLoadRejectsEmptyValue(t *testing.T) {
+	l := requiredLoader()
+	l.Set("HTTP_MAX_HEADER_BYTES", "")
+
+	_, err := LoadConfig(config.NewViperLoader(l))
+	require.ErrorContains(t, err, "HTTP_MAX_HEADER_BYTES: value must not be empty")
+}
+
+func TestConfigLoadRejectsWrongType(t *testing.T) {
+	l := requiredLoader()
+	l.Set("HTTP_MAX_HEADER_BYTES", "not-a-number")
+
+	_, err := LoadConfig(config.NewViperLoader(l))
+	require.ErrorContains(t, err, "HTTP_MAX_HEADER_BYTES:")
 }
 
 func TestConfigApplyDefaultKeepsNegativeTimeouts(t *testing.T) {
-	config := Config{
+	got := Config{
 		ReadHeaderTimeout: -1,
 		IdleTimeout:       -1,
 	}
-	config.applyDefault()
-	require.EqualValues(t, -1, config.ReadHeaderTimeout)
-	require.EqualValues(t, -1, config.IdleTimeout)
-	require.Equal(t, 10*time.Second, config.ReadTimeout)
-	require.Equal(t, 30*time.Second, config.WriteTimeout)
-	require.Equal(t, 16384, config.MaxHeaderBytes)
+	got.applyDefault()
+	require.EqualValues(t, -1, got.ReadHeaderTimeout)
+	require.EqualValues(t, -1, got.IdleTimeout)
+	require.Equal(t, 10*time.Second, got.ReadTimeout)
+	require.Equal(t, 30*time.Second, got.WriteTimeout)
+	require.Equal(t, 16384, got.MaxHeaderBytes)
 }

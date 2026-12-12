@@ -64,27 +64,51 @@ type Config struct {
 
 // LoadConfig reads the settings of the API routes and applies the defaults. A
 // nil loader is an empty source. The caller must call Validate before it uses
-// the config.
-func LoadConfig(loader config.Loader) Config {
-	var c Config
+// the config. LoadConfig returns an error if a value has a wrong type.
+func LoadConfig(loader config.Loader) (Config, error) {
+	var (
+		c   Config
+		err error
+	)
 	if loader != nil {
-		c.RegisterDeviceTimeout = loader.GetDuration("HTTP_REGISTER_DEVICE_TIMEOUT")
-		c.IssueDeviceTicketTimeout = loader.GetDuration("HTTP_ISSUE_DEVICE_TICKET_TIMEOUT")
-		c.IssueDeviceTicketRateLimitInterval = loader.GetDuration("HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_INTERVAL")
-		c.IssueDeviceTicketRateLimitBurst = loader.GetInt("HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_BURST")
-		c.IssueDeviceTicketRateLimitMaxEntries = loader.GetInt("HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_MAX_ENTRIES")
-		c.IssueDeviceTicketRateLimitPeakUsersPerSecond = loader.GetInt(
-			"HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_PEAK_USERS_PER_SECOND",
-		)
+		c.RegisterDeviceTimeout, err = loader.GetDuration("HTTP_REGISTER_DEVICE_TIMEOUT")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.IssueDeviceTicketTimeout, err = loader.GetDuration("HTTP_ISSUE_DEVICE_TICKET_TIMEOUT")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.IssueDeviceTicketRateLimitInterval, err = loader.GetDuration("HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_INTERVAL")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.IssueDeviceTicketRateLimitBurst, err = loader.GetInt("HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_BURST")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.IssueDeviceTicketRateLimitMaxEntries, err = loader.GetInt("HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_MAX_ENTRIES")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.IssueDeviceTicketRateLimitPeakUsersPerSecond, err = loader.GetInt("HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_PEAK_USERS_PER_SECOND")
+		if err != nil {
+			return Config{}, err
+		}
 	}
 	c.applyDefault()
-	return c
+	return c, nil
 }
 
 // IssueDeviceTicketRateLimit gives the limiter config of POST
 // /api/device/ticket. Each zero or negative field has the default of
 // pkg/ratelimit, so the values are the ones that the Limiter uses.
-func (c Config) IssueDeviceTicketRateLimit() ratelimit.Config {
+func (c *Config) IssueDeviceTicketRateLimit() ratelimit.Config {
 	return ratelimit.Config{
 		Interval:   c.IssueDeviceTicketRateLimitInterval,
 		Burst:      c.IssueDeviceTicketRateLimitBurst,
@@ -100,7 +124,7 @@ func (c Config) IssueDeviceTicketRateLimit() ratelimit.Config {
 // peak users per second * interval in seconds. A smaller table answers 503 to
 // users that did not use their quota. The check is a lower bound: a user that
 // sends more requests needs more room, so give the peak with headroom.
-func (c Config) Validate() error {
+func (c *Config) Validate() error {
 	peak := c.IssueDeviceTicketRateLimitPeakUsersPerSecond
 	if peak < 0 {
 		return fmt.Errorf(

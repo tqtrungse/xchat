@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"xchat/pkg/config"
 	"xchat/pkg/ratelimit"
 
 	"github.com/spf13/viper"
@@ -82,16 +83,20 @@ func TestLoadConfig(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			var got Config
+			var (
+				got Config
+				err error
+			)
 			if test.nilLoader {
-				got = LoadConfig(nil)
+				got, err = LoadConfig(nil)
 			} else {
 				loader := viper.New()
 				for key, value := range test.values {
 					loader.Set(key, value)
 				}
-				got = LoadConfig(loader)
+				got, err = LoadConfig(config.NewViperLoader(loader))
 			}
+			require.NoError(t, err)
 
 			require.Equal(t, test.wantRegisterDeviceTimeout, got.RegisterDeviceTimeout)
 			require.Equal(t, test.wantIssueDeviceTicketTimeout, got.IssueDeviceTicketTimeout)
@@ -108,7 +113,29 @@ func TestLoadConfigReadsPeakUsers(t *testing.T) {
 	loader := viper.New()
 	loader.Set("HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_PEAK_USERS_PER_SECOND", "300")
 
-	require.Equal(t, 300, LoadConfig(loader).IssueDeviceTicketRateLimitPeakUsersPerSecond)
+	got, err := LoadConfig(config.NewViperLoader(loader))
+	require.NoError(t, err)
+	require.Equal(t, 300, got.IssueDeviceTicketRateLimitPeakUsersPerSecond)
+}
+
+func TestLoadConfigRejectsEmptyValue(t *testing.T) {
+	t.Parallel()
+
+	loader := viper.New()
+	loader.Set("HTTP_REGISTER_DEVICE_TIMEOUT", "")
+
+	_, err := LoadConfig(config.NewViperLoader(loader))
+	require.ErrorContains(t, err, "HTTP_REGISTER_DEVICE_TIMEOUT: value must not be empty")
+}
+
+func TestLoadConfigRejectsWrongType(t *testing.T) {
+	t.Parallel()
+
+	loader := viper.New()
+	loader.Set("HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_BURST", "not-a-number")
+
+	_, err := LoadConfig(config.NewViperLoader(loader))
+	require.ErrorContains(t, err, "HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_BURST:")
 }
 
 func TestConfigIssueDeviceTicketRateLimit(t *testing.T) {
@@ -117,17 +144,19 @@ func TestConfigIssueDeviceTicketRateLimit(t *testing.T) {
 	t.Run("zero values give the defaults of pkg/ratelimit", func(t *testing.T) {
 		t.Parallel()
 
-		require.Equal(t, ratelimit.Config{}.WithDefaults(), Config{}.IssueDeviceTicketRateLimit())
+		zero := Config{}
+		require.Equal(t, ratelimit.Config{}.WithDefaults(), zero.IssueDeviceTicketRateLimit())
 	})
 
 	t.Run("set values stay", func(t *testing.T) {
 		t.Parallel()
 
-		got := Config{
+		cfg := Config{
 			IssueDeviceTicketRateLimitInterval:   2 * time.Second,
 			IssueDeviceTicketRateLimitBurst:      5,
 			IssueDeviceTicketRateLimitMaxEntries: 100,
-		}.IssueDeviceTicketRateLimit()
+		}
+		got := cfg.IssueDeviceTicketRateLimit()
 
 		require.Equal(t, ratelimit.Config{Interval: 2 * time.Second, Burst: 5, MaxEntries: 100}, got)
 	})
