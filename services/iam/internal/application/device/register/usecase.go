@@ -275,17 +275,16 @@ func (u *Usecase) createUserAndDevice(
 	req *Request,
 	deviceID device.ID,
 ) error {
-	return u.runTransaction(ctx, func(dbCtx context.Context) error {
-		passwordHash, passwordKeyVersion, err := u.passwordHasher.Hash(req.Password)
-		if err != nil {
-			return u.mapPasswordError(err)
-		}
+	passwordHash, passwordKeyVersion, err := u.passwordHasher.Hash(req.Password)
+	if err != nil {
+		return u.mapPasswordError(err)
+	}
 
+	return u.runTransaction(ctx, func(dbCtx context.Context) error {
 		err = u.createUser(dbCtx, identity, req, passwordHash, passwordKeyVersion)
 		if err != nil {
 			return err
 		}
-
 		return u.createDevice(dbCtx, identity.UserID, deviceID, req)
 	})
 }
@@ -349,6 +348,10 @@ func (u *Usecase) lockAndCheck(
 	if err != nil {
 		return 0, u.mapDatabaseError(dbCtx, "failed to read user", err)
 	}
+	// locked can not be null because there is no API delete user and the existence
+	// of the user was already checked before reaching at here.
+	//
+	// But userReader can be failed. So it just defenses.
 	if locked == nil {
 		return 0, ErrBusy
 	}
