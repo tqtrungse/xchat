@@ -15,7 +15,11 @@ type openPoolFunc func(context.Context, string, string, PoolConfig) (*sql.DB, er
 type TxSource uint8
 
 const (
-	TxSourcePrimary  TxSource = 1
+	TxSourcePrimary TxSource = 1
+
+	// TxSourceReplicas selects a read replica. A handle of this source is
+	// read-only: each write on it fails with ErrWriteOnReplica. Without
+	// replicas, the reads go to the primary, but the writes still fail.
 	TxSourceReplicas TxSource = 2
 )
 
@@ -61,6 +65,10 @@ type DB interface {
 	//
 	// Do not call Transaction or WithDB in fn. These wrappers start from the
 	// root DB. They do not reuse a transaction that is already in ctx.
+	//
+	// With TxSourceReplicas, the transaction is READ ONLY. Each write in fn
+	// fails with ErrWriteOnReplica, and Transaction rolls back if fn returns
+	// that error. Use TxSourcePrimary when fn writes.
 	Transaction(
 		ctx context.Context,
 		source TxSource,
@@ -75,6 +83,9 @@ type DB interface {
 	//
 	// Do not call WithDB in a Transaction callback. Use the transaction handle
 	// that is already attached to that context.
+	//
+	// With TxSourceReplicas, each write on the handle fails with
+	// ErrWriteOnReplica.
 	WithDB(
 		ctx context.Context,
 		source TxSource,

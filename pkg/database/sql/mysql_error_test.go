@@ -138,6 +138,7 @@ func TestTranslateMySQLError(t *testing.T) {
 
 	lockWait := &gomysql.MySQLError{Number: 1205, Message: "Lock wait timeout exceeded"}
 	deadlock := &gomysql.MySQLError{Number: 1213, Message: "Deadlock found"}
+	readOnly := &gomysql.MySQLError{Number: 1792, Message: "Cannot execute statement in a READ ONLY transaction."}
 	duplicate := func(message string) *gomysql.MySQLError {
 		return &gomysql.MySQLError{Number: 1062, Message: message}
 	}
@@ -224,6 +225,15 @@ func TestTranslateMySQLError(t *testing.T) {
 		}
 	})
 
+	t.Run("read-only transaction", func(t *testing.T) {
+		t.Parallel()
+
+		got := translateMySQLError(fmt.Errorf("update: %w", readOnly))
+		require.ErrorIs(t, got, ErrWriteOnReplica)
+		require.ErrorIs(t, got, readOnly, "the error of the driver must stay in the chain")
+		require.False(t, IsLockConflict(got))
+	})
+
 	t.Run("unchanged", func(t *testing.T) {
 		t.Parallel()
 
@@ -247,6 +257,7 @@ func TestTranslateMySQLError(t *testing.T) {
 
 		for name, err := range map[string]error{
 			"lock conflict": translateMySQLError(lockWait),
+			"read-only":     translateMySQLError(readOnly),
 			"duplicate":     translateMySQLError(duplicate("Duplicate entry '1' for key 'users.PRIMARY'")),
 		} {
 			t.Run(name, func(t *testing.T) {
@@ -284,6 +295,13 @@ func TestMySQL_TranslatesDriverErrors(t *testing.T) {
 			cause: &gomysql.MySQLError{Number: 1213, Message: "Deadlock found"},
 			check: func(t *testing.T, err error) {
 				require.True(t, IsLockConflict(err))
+			},
+		},
+		{
+			name:  "write in a read-only transaction",
+			cause: &gomysql.MySQLError{Number: 1792, Message: "Cannot execute statement in a READ ONLY transaction."},
+			check: func(t *testing.T, err error) {
+				require.ErrorIs(t, err, ErrWriteOnReplica)
 			},
 		},
 	} {

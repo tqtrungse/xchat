@@ -24,38 +24,6 @@ import (
 	"gorm.io/plugin/dbresolver"
 )
 
-// MySQL server error codes (ER_*). Each code shows trouble in the server, the
-// network, or the connection. None of them shows a problem in our own code,
-// such as a bad query shape, a schema error, or a wrong permission.
-//
-// For the full list of codes, see
-// https://dev.mysql.com/doc/mysql-errors/8.0/en/server-error-reference.html
-//
-// These codes cover one standalone primary and its read replicas. A cluster
-// has more failure modes of its own. Examples are Galera, Group Replication,
-// and a ProxySQL failover. Add the codes of that topology to this list.
-const (
-	mysqlErrConCountError           = 1040 // ER_CON_COUNT_ERROR. The server has too many connections.
-	mysqlErrBadHost                 = 1042 // ER_BAD_HOST_ERROR. The server cannot find the client host.
-	mysqlErrHandshake               = 1043 // ER_HANDSHAKE_ERROR. The handshake failed.
-	mysqlErrServerShutdown          = 1053 // ER_SERVER_SHUTDOWN. The server goes down.
-	mysqlErrHostIsBlocked           = 1129 // ER_HOST_IS_BLOCKED. The server blocked the host after many connection errors.
-	mysqlErrNetReadError            = 1158 // ER_NET_READ_ERROR
-	mysqlErrNetReadInterrupted      = 1159 // ER_NET_READ_INTERRUPTED
-	mysqlErrNetErrorOnWrite         = 1160 // ER_NET_ERROR_ON_WRITE
-	mysqlErrNetWriteInterrupted     = 1161 // ER_NET_WRITE_INTERRUPTED
-	mysqlErrOptionPreventsStatement = 1290 // ER_OPTION_PREVENTS_STATEMENT. The server or the role is read-only.
-)
-
-// These codes show lock contention or a duplicate value. They are not failures
-// of the server. The caller must handle them with a transaction retry, a
-// recovery, or a client error.
-const (
-	mysqlErrLockWaitTimeout = 1205 // ER_LOCK_WAIT_TIMEOUT
-	mysqlErrDeadlock        = 1213 // ER_LOCK_DEADLOCK
-	mysqlErrDuplicateEntry  = 1062 // ER_DUP_ENTRY
-)
-
 // IsMySQLInfraError reports whether err is a known failure of the MySQL
 // server, the network, the connection, or the topology. Use the result as a
 // health signal for the circuit breaker.
@@ -173,6 +141,13 @@ type mysql struct {
 	logger   *log.Logger
 	openPool openPoolFunc
 	isClose  atomic.Bool
+
+	// The driver starts the transaction with START TRANSACTION READ ONLY.
+	// The server then rejects each write with error 1792, also a write
+	// that the guard does not see, and also on the primary when no
+	// replica is configured. InnoDB also skips the transaction ID of a
+	// read-only transaction.
+	readOnlyOption sql.TxOptions
 }
 
 // NewMySql makes a DB that reports its statements through logger. A nil logger
@@ -286,6 +261,11 @@ func (m *mysql) Open(ctx context.Context, config Config) (func() error, error) {
 		return nil, fmt.Errorf("register dbresolver: %w", err)
 	}
 
+	err = registerReadOnlyGuard(db)
+	if err != nil {
+		return nil, fmt.Errorf("register read-only guard: %w", err)
+	}
+
 	err = ctx.Err()
 	if err != nil {
 		return nil, err
@@ -294,6 +274,7 @@ func (m *mysql) Open(ctx context.Context, config Config) (func() error, error) {
 	ok = true
 	m.primary = primary
 	m.replicas = replicas
+	m.readOnlyOption = sql.TxOptions{ReadOnly: true}
 	m.db.Store(db)
 	return m.Close, err
 }
@@ -334,18 +315,27 @@ func (m *mysql) Transaction(
 
 	switch source {
 	case TxSourcePrimary:
-		db = db.Clauses(dbresolver.Write)
+		return db.
+			Clauses(dbresolver.Write).
+			WithContext(ctx).
+			Transaction(func(tx *gorm.DB) error {
+				return fn(AttachDB(ctx, tx))
+			})
+
 	case TxSourceReplicas:
-		db = db.Clauses(dbresolver.Read)
+		return db.
+			Clauses(dbresolver.Read).
+			WithContext(ctx).
+			Transaction(
+				func(tx *gorm.DB) error {
+					return fn(AttachDB(ctx, tx))
+				},
+				&m.readOnlyOption,
+			)
+
 	default:
 		return ErrInvalidTxSource
 	}
-
-	return db.
-		WithContext(ctx).
-		Transaction(func(tx *gorm.DB) error {
-			return fn(AttachDB(ctx, tx))
-		})
 }
 
 func (m *mysql) WithDB(
@@ -365,8 +355,10 @@ func (m *mysql) WithDB(
 	switch source {
 	case TxSourcePrimary:
 		db = db.Clauses(dbresolver.Write)
+
 	case TxSourceReplicas:
 		db = db.Clauses(dbresolver.Read)
+
 	default:
 		return ErrInvalidTxSource
 	}

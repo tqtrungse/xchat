@@ -16,6 +16,12 @@ var (
 	ErrExtractDB       = errors.New("failed to extract DB")
 	ErrInvalidTxSource = errors.New("invalid transaction source")
 
+	// ErrWriteOnReplica means that a write ran on a handle of TxSourceReplicas.
+	// A replica serves only reads, so the error shows a wrong route in the
+	// caller, not a problem in the server. Use TxSourcePrimary for a callback
+	// that writes.
+	ErrWriteOnReplica = errors.New("write on replica source")
+
 	// ErrLockConflict means that the server could not get a lock in time (lock
 	// wait timeout) or chose this transaction as the victim of a deadlock. The
 	// failure shows contention, not an outage. The caller can try again.
