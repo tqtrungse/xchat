@@ -48,7 +48,7 @@ func Parse(data []byte) (*Descriptor, error) {
 // sanitizeDecodeError keeps only the class of the error and the byte offset.
 // jlexer.LexerError.Data contains a part of the input. Reason can contain a
 // value of the input too, for example the text of a number that overflows.
-// Thus neither field goes into the error.
+// Thus, neither field goes into the error.
 func sanitizeDecodeError(err error) error {
 	lexerErr, ok := errors.AsType[*jlexer.LexerError](err)
 	if !ok {
