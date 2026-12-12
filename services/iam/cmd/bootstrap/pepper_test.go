@@ -20,6 +20,21 @@ import (
 
 const testPasswordPepperSecretID = "xchat/iam/test/password-peppers"
 
+func TestClearPasswordPeppers(t *testing.T) {
+	t.Parallel()
+
+	first := []byte{1, 2, 3}
+	keysByVersion := map[uint8][]byte{
+		1: first,
+		2: {4, 5, 6},
+	}
+
+	clearPasswordPeppers(keysByVersion)
+
+	require.Empty(t, keysByVersion)
+	require.Equal(t, make([]byte, len(first)), first)
+}
+
 func TestLoadPasswordPeppers(t *testing.T) {
 	t.Parallel()
 

@@ -60,6 +60,7 @@ func loadPasswordPeppers(
 	}
 
 	if _, exists := keysByVersion[currentVersion]; !exists {
+		clearPasswordPeppers(keysByVersion)
 		return nil, 0, fmt.Errorf(
 			"%s version %d is not in the password pepper key ring",
 			passwordPepperCurrentKey,
@@ -81,6 +82,12 @@ func parsePasswordPeppers(value string) (map[uint8][]byte, error) {
 	}
 
 	keysByVersion := make(map[uint8][]byte)
+	// fail clears the keys that the function decoded before this point, so that
+	// an error does not leave a pepper in memory.
+	fail := func(err error) (map[uint8][]byte, error) {
+		clearPasswordPeppers(keysByVersion)
+		return nil, err
+	}
 	for entry := range strings.SplitSeq(value, ",") {
 		entry = strings.TrimSpace(entry)
 		if len(entry) == 0 {
@@ -89,29 +96,40 @@ func parsePasswordPeppers(value string) (map[uint8][]byte, error) {
 
 		versionValue, keyValue, found := strings.Cut(entry, ":")
 		if !found {
-			return nil, errors.New("password pepper key ring entry must have the form version:base64")
+			return fail(errors.New("password pepper key ring entry must have the form version:base64"))
 		}
 
 		version, err := strconv.ParseUint(strings.TrimSpace(versionValue), 10, 8)
 		if err != nil || version == 0 {
-			return nil, errors.New("password pepper key ring has an invalid version")
+			return fail(errors.New("password pepper key ring has an invalid version"))
 		}
 
 		key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(keyValue))
 		if err != nil {
-			return nil, fmt.Errorf("password pepper version %d is not valid base64", version)
+			return fail(fmt.Errorf("password pepper version %d is not valid base64", version))
 		}
 		if len(key) < crypto.MinPasswordPepperBytes {
-			return nil, fmt.Errorf(
+			clear(key)
+			return fail(fmt.Errorf(
 				"password pepper version %d has fewer than %d bytes",
 				version,
 				crypto.MinPasswordPepperBytes,
-			)
+			))
 		}
 		if _, exists := keysByVersion[uint8(version)]; exists {
-			return nil, fmt.Errorf("password pepper key ring has a duplicate version %d", version)
+			clear(key)
+			return fail(fmt.Errorf("password pepper key ring has a duplicate version %d", version))
 		}
 		keysByVersion[uint8(version)] = key
 	}
 	return keysByVersion, nil
+}
+
+// clearPasswordPeppers zeroes each key and removes it from keysByVersion. The
+// caller must not use the map after the call.
+func clearPasswordPeppers(keysByVersion map[uint8][]byte) {
+	for version, key := range keysByVersion {
+		clear(key)
+		delete(keysByVersion, version)
+	}
 }

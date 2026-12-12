@@ -82,6 +82,8 @@ func buildRoutes(
 	}
 
 	passwordHasher, err := crypto.NewKeyedHasher(passwordPeppers, passwordPepperCurrent)
+	// NewKeyedHasher copies each key, so the originals must not stay in memory.
+	clearPasswordPeppers(passwordPeppers)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create the password hasher: %w", err)
 	}
