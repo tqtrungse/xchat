@@ -40,6 +40,10 @@ stop the start.
 - **WHEN** the secret in `TICKET_SIGNING_SECRET_ID` is not a list of `version:base64` Ed25519 seeds of 32 bytes, or `TICKET_SIGNING_KEY_ID` is not in that list
 - **THEN** IAM exits with an error and opens no database connection
 
+#### Scenario: Version setting not valid
+- **WHEN** `TICKET_SIGNING_KEY_ID` or `PASSWORD_PEPPER_CURRENT` is not a decimal integer in 1..255
+- **THEN** IAM exits with an error and opens no database connection
+
 #### Scenario: Hub descriptor not valid
 - **WHEN** the file in `HUB_NOISE_DESCRIPTOR_FILE` is not a regular file, is larger than 4096 bytes, has an unknown or duplicate key, or has a value that is not valid
 - **THEN** IAM exits with an error that does not contain the content of the file

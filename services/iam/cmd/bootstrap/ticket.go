@@ -20,19 +20,25 @@ import (
 	"xchat/pkg/secret"
 )
 
-const ticketSigningSecretIDKey = "TICKET_SIGNING_SECRET_ID"
+const (
+	ticketSigningKeyIDKey    = "TICKET_SIGNING_KEY_ID"
+	ticketSigningSecretIDKey = "TICKET_SIGNING_SECRET_ID"
+)
 
 // loadTicketSigner makes the signer with the seed that TICKET_SIGNING_KEY_ID
 // names. reader reads the key ring from the secret that TICKET_SIGNING_SECRET_ID
-// names.
+// names. TICKET_SIGNING_KEY_ID must be a decimal integer in 1..255.
 func loadTicketSigner(
 	ctx context.Context,
 	loader config.Loader,
 	reader secret.Reader,
 ) (*crypto.TicketSigner, error) {
-	id := loader.GetUint8("TICKET_SIGNING_KEY_ID")
+	id, err := config.ParseUint8(loader.GetString(ticketSigningKeyIDKey))
+	if err != nil {
+		return nil, fmt.Errorf("invalid %s: %w", ticketSigningKeyIDKey, err)
+	}
 	if id == 0 {
-		return nil, errors.New("invalid TICKET_SIGNING_KEY_ID")
+		return nil, fmt.Errorf("invalid %s: must be in 1..255", ticketSigningKeyIDKey)
 	}
 
 	keysValue, err := readSecretSetting(ctx, loader, reader, ticketSigningSecretIDKey)

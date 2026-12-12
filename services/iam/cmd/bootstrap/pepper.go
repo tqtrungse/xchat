@@ -28,9 +28,10 @@ const (
 // current version. reader reads the key ring from the secret that
 // PASSWORD_PEPPER_SECRET_ID names. PASSWORD_PEPPER_CURRENT names the version for
 // each new hash. The function checks the current version before it reads the
-// secret, so that a config error sends no request. It rejects a current version
-// that the key ring does not have. An error contains a version only, and not a
-// key value.
+// secret, so that a config error sends no request. PASSWORD_PEPPER_CURRENT must
+// be a decimal integer in 1..255. The function rejects a current version that
+// the key ring does not have. An error contains a version only, and not a key
+// value.
 func loadPasswordPeppers(
 	ctx context.Context,
 	loader config.Loader,
@@ -40,7 +41,10 @@ func loadPasswordPeppers(
 		return nil, 0, fmt.Errorf("%s is required", passwordPepperCurrentKey)
 	}
 
-	currentVersion := loader.GetUint8(passwordPepperCurrentKey)
+	currentVersion, err := config.ParseUint8(loader.GetString(passwordPepperCurrentKey))
+	if err != nil {
+		return nil, 0, fmt.Errorf("%s: %w", passwordPepperCurrentKey, err)
+	}
 	if currentVersion == 0 {
 		return nil, 0, fmt.Errorf("%s must be in 1..255", passwordPepperCurrentKey)
 	}

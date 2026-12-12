@@ -133,6 +133,29 @@ func TestLoadTicketSignerFails(t *testing.T) {
 			wantErr:    "invalid TICKET_SIGNING_KEY_ID",
 		},
 		{
+			name:       "key ID has a hexadecimal prefix",
+			key:        "TICKET_SIGNING_KEY_ID",
+			value:      "0x02",
+			expectRead: false,
+			wantErr:    "invalid TICKET_SIGNING_KEY_ID",
+		},
+		{
+			name:       "key ID is out of range",
+			key:        "TICKET_SIGNING_KEY_ID",
+			value:      "257",
+			expectRead: false,
+			wantErr:    "invalid TICKET_SIGNING_KEY_ID",
+		},
+		{
+			// The base is 10, so the value is version 10 and not octal 8.
+			name:        "key ID with a leading zero is decimal",
+			key:         "TICKET_SIGNING_KEY_ID",
+			value:       "010",
+			expectRead:  true,
+			secretValue: "1:" + oldValue,
+			wantErr:     "TICKET_SIGNING_KEY_ID 10 is not in the ticket signing key ring",
+		},
+		{
 			name:       "secret ID is absent",
 			key:        "TICKET_SIGNING_SECRET_ID",
 			value:      "",

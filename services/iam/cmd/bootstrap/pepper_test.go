@@ -83,6 +83,26 @@ func TestLoadPasswordPeppersFails(t *testing.T) {
 			wantErr:    "PASSWORD_PEPPER_CURRENT must be in 1..255",
 		},
 		{
+			name:       "current version has a hexadecimal prefix",
+			values:     map[string]string{"PASSWORD_PEPPER_CURRENT": "0x02"},
+			expectRead: false,
+			wantErr:    "PASSWORD_PEPPER_CURRENT: must be a decimal integer in 0..255",
+		},
+		{
+			name:       "current version is out of range",
+			values:     map[string]string{"PASSWORD_PEPPER_CURRENT": "257"},
+			expectRead: false,
+			wantErr:    "PASSWORD_PEPPER_CURRENT: must be a decimal integer in 0..255",
+		},
+		{
+			// The base is 10, so the value is version 10 and not octal 8.
+			name:        "current version with a leading zero is decimal",
+			values:      map[string]string{"PASSWORD_PEPPER_CURRENT": "010"},
+			expectRead:  true,
+			secretValue: "1:" + firstValue,
+			wantErr:     "PASSWORD_PEPPER_CURRENT version 10",
+		},
+		{
 			name:       "missing secret ID",
 			values:     map[string]string{"PASSWORD_PEPPER_SECRET_ID": ""},
 			expectRead: false,
