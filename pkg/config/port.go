@@ -14,7 +14,6 @@ type Loader interface {
 	GetString(key string) string
 
 	GetInt(key string) int
-	GetUint8(key string) uint8
 	GetUint16(key string) uint16
 	GetUint32(key string) uint32
 	GetUint64(key string) uint64

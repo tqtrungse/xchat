@@ -36,10 +36,10 @@ func TestLoadPasswordPeppers(t *testing.T) {
 			nil,
 		)
 
-	loader := mapLoader{values: map[string]string{
+	loader := newMockLoader(controller, map[string]string{
 		"PASSWORD_PEPPER_CURRENT":   "2",
 		"PASSWORD_PEPPER_SECRET_ID": testPasswordPepperSecretID,
-	}}
+	})
 	keysByVersion, currentVersion, err := loadPasswordPeppers(t.Context(), loader, reader)
 	require.NoError(t, err)
 	require.Equal(t, uint8(2), currentVersion)
@@ -188,7 +188,7 @@ func TestLoadPasswordPeppersFails(t *testing.T) {
 
 			keysByVersion, currentVersion, err := loadPasswordPeppers(
 				t.Context(),
-				mapLoader{values: values},
+				newMockLoader(controller, values),
 				reader,
 			)
 			require.ErrorContains(t, err, test.wantErr)

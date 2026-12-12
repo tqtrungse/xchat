@@ -54,8 +54,8 @@ func SplitList(s string) []string {
 
 // ParseUint8 parses a decimal unsigned 8-bit integer. The function trims the
 // surrounding space. It rejects a sign, a prefix, an underscore, and a value
-// above 255. Loader.GetUint8 does not reject these forms. It goes through a cast
-// that guesses the base and truncates a value that does not fit.
+// above 255. The typed loader getters do not reject these forms. They go through
+// a cast that guesses the base and truncates a value that does not fit.
 func ParseUint8(s string) (uint8, error) {
 	value, err := strconv.ParseUint(strings.TrimSpace(s), 10, 8)
 	if err != nil {

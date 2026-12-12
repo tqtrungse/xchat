@@ -317,7 +317,6 @@ func TestLoad_TypedGetters(t *testing.T) {
 		strings.Join([]string{
 			"STR=hello",
 			"INT=-42",
-			"U8=200",
 			"U16=60000",
 			"U32=4000000000",
 			"U64=18000000000000000000",
@@ -336,7 +335,6 @@ func TestLoad_TypedGetters(t *testing.T) {
 
 	assert.Equal(t, "hello", l.GetString("str"))
 	assert.Equal(t, -42, l.GetInt("int"))
-	assert.Equal(t, uint8(200), l.GetUint8("u8"))
 	assert.Equal(t, uint16(60000), l.GetUint16("u16"))
 	assert.Equal(t, uint32(4000000000), l.GetUint32("u32"))
 	assert.Equal(t, uint64(18000000000000000000), l.GetUint64("u64"))

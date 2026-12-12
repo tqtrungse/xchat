@@ -27,6 +27,7 @@ tasks:
     desc: Generate the pkg mocks
     dir: '{{.TASKFILE_DIR}}'
     cmds:
+      - mockgen -source=config/port.go -destination=config/mocks/port_mock.go -package=mocks
       - mockgen -source=database/sql/port.go -destination=database/sql/mocks/port_mock.go -package=mocks
       - mockgen -source=generator/port.go -destination=generator/mocks/port_mock.go -package=mocks
       - mockgen -source=jwt/port.go -destination=jwt/mocks/port_mock.go -package=mocks

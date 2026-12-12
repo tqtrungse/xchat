@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"xchat/pkg/config"
+	configmocks "xchat/pkg/config/mocks"
 	secretmocks "xchat/pkg/secret/mocks"
 
 	"github.com/stretchr/testify/require"
@@ -31,44 +31,34 @@ func writeHubDescriptor(t *testing.T) string {
 	return path
 }
 
-// mapLoader is a config.Loader that reads strings and integers from a map. A
-// call to another method panics, because the embedded interface is nil.
-type mapLoader struct {
-	config.Loader
-	values map[string]string
+// newMockLoader gives a config.Loader mock that reads from values. An absent
+// key or a value that does not parse gives the zero value, as viper does.
+func newMockLoader(controller *gomock.Controller, values map[string]string) *configmocks.MockLoader {
+	loader := configmocks.NewMockLoader(controller)
+	loader.EXPECT().IsSet(gomock.Any()).DoAndReturn(func(key string) bool {
+		_, exists := values[key]
+		return exists
+	}).AnyTimes()
+	loader.EXPECT().GetString(gomock.Any()).DoAndReturn(func(key string) string {
+		return values[key]
+	}).AnyTimes()
+	loader.EXPECT().GetInt(gomock.Any()).DoAndReturn(func(key string) int {
+		value, _ := strconv.Atoi(values[key])
+		return value
+	}).AnyTimes()
+	loader.EXPECT().GetUint64(gomock.Any()).DoAndReturn(func(key string) uint64 {
+		value, _ := strconv.ParseUint(values[key], 10, 64)
+		return value
+	}).AnyTimes()
+	loader.EXPECT().GetBool(gomock.Any()).DoAndReturn(func(string) bool {
+		return false
+	}).AnyTimes()
+	loader.EXPECT().GetDuration(gomock.Any()).DoAndReturn(func(key string) time.Duration {
+		value, _ := time.ParseDuration(values[key])
+		return value
+	}).AnyTimes()
+	return loader
 }
-
-func (l mapLoader) IsSet(key string) bool {
-	_, ok := l.values[key]
-	return ok
-}
-
-func (l mapLoader) GetString(key string) string { return l.values[key] }
-
-func (l mapLoader) GetBool(string) bool { return false }
-
-// GetInt gives 0 for a key that is absent or does not parse, as viper does.
-func (l mapLoader) GetInt(key string) int {
-	value, _ := strconv.Atoi(l.values[key])
-	return value
-}
-
-// GetDuration gives 0 for a key that is absent or does not parse, as viper
-// does.
-func (l mapLoader) GetDuration(key string) time.Duration {
-	value, _ := time.ParseDuration(l.values[key])
-	return value
-}
-
-func (l mapLoader) GetUint64(key string) uint64 {
-	var value uint64
-	for _, char := range l.values[key] {
-		value = value*10 + uint64(char-'0')
-	}
-	return value
-}
-
-func (l mapLoader) GetUint8(key string) uint8 { return uint8(l.GetUint64(key)) }
 
 // TestBuildRoutesFailsBeforeOpeningTheDatabase checks that buildRoutes reads
 // and validates all config before it connects to the database. The test has no
@@ -222,7 +212,7 @@ func TestBuildRoutesFailsBeforeOpeningTheDatabase(t *testing.T) {
 
 			routes, closeFn, err := buildRoutes(
 				t.Context(),
-				mapLoader{values: test.values},
+				newMockLoader(controller, test.values),
 				reader,
 				nil,
 				nil,
