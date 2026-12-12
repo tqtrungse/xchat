@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/viper"
@@ -51,6 +52,18 @@ func SplitList(s string) []string {
 	return out
 }
 
+// ParseUint8 parses a decimal unsigned 8-bit integer. The function trims the
+// surrounding space. It rejects a sign, a prefix, an underscore, and a value
+// above 255. Loader.GetUint8 does not reject these forms. It goes through a cast
+// that guesses the base and truncates a value that does not fit.
+func ParseUint8(s string) (uint8, error) {
+	value, err := strconv.ParseUint(strings.TrimSpace(s), 10, 8)
+	if err != nil {
+		return 0, errors.New("must be a decimal integer in 0..255")
+	}
+	return uint8(value), nil
+}
+
 func defaultLoader(path string) (Loader, error) {
 	v := viper.New()
 	v.AutomaticEnv()
@@ -60,7 +73,7 @@ func defaultLoader(path string) (Loader, error) {
 
 	// SetConfigFile reads the exact file at path and gets the format from its extension.
 	// A search by base name selects the first match in the extension list of viper.
-	// Thus app.json replaces app.yaml when the two files are in the same folder.
+	// Thus, app.json replaces app.yaml when the two files are in the same folder.
 	v.SetConfigFile(path)
 	// Read in config file
 	err := v.ReadInConfig()

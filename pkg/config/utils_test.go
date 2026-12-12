@@ -347,6 +347,59 @@ func TestLoad_TypedGetters(t *testing.T) {
 	assert.Equal(t, []string{"a", "b", "c"}, SplitList(l.GetString("list")))
 }
 
+func TestParseUint8(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		value string
+		want  uint8
+	}{
+		{
+			value: "0",
+			want:  0,
+		},
+		{
+			value: " 42 ",
+			want:  42,
+		},
+		{
+			// The base is 10, so the value is 10 and not octal 8.
+			value: "010",
+			want:  10,
+		},
+		{
+			value: "255",
+			want:  255,
+		},
+	} {
+		t.Run(test.value, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := ParseUint8(test.value)
+			require.NoError(t, err)
+			assert.Equal(t, test.want, got)
+		})
+	}
+
+	for _, value := range []string{
+		"",
+		" ",
+		"-1",
+		"+1",
+		"0x02",
+		"1_0",
+		"1.0",
+		"256",
+	} {
+		t.Run(value, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := ParseUint8(value)
+			assert.Error(t, err)
+		})
+	}
+}
+
 // TestLoad_IsSetZeroValue checks that IsSet tells an explicit zero value from an absent key.
 func TestLoad_IsSetZeroValue(t *testing.T) {
 	dir := isolate(t)
