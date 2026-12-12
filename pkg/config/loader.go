@@ -93,8 +93,11 @@ func (l viperLoader) GetTime(key string) (time.Time, error) {
 	return getValue(l.v, key, cast.ToTimeE)
 }
 
+// GetDuration returns the value of key as a duration. The value must have a
+// unit, such as 5s or 1m30s. A bare number is an error, because Viper reads it
+// as nanoseconds. The value 0 is also valid.
 func (l viperLoader) GetDuration(key string) (time.Duration, error) {
-	return getValue(l.v, key, cast.ToDurationE)
+	return getValue(l.v, key, toDuration)
 }
 
 // ListStrings returns the items of the value of name. It splits the value by
@@ -134,6 +137,21 @@ func toUint8(value any) (uint8, error) {
 		return 0, errors.New("must be a decimal integer in 0..255")
 	}
 	return uint8(number), nil
+}
+
+// toDuration parses a duration that has a unit. time.ParseDuration accepts 0
+// without a unit, and rejects each other number that has no unit.
+func toDuration(value any) (time.Duration, error) {
+	text, err := cast.ToStringE(value)
+	if err != nil {
+		return 0, err
+	}
+
+	duration, err := time.ParseDuration(strings.TrimSpace(text))
+	if err != nil {
+		return 0, errors.New("must be a duration with a unit, such as 5s or 1m30s")
+	}
+	return duration, nil
 }
 
 // toUint converts value to T and rejects a value above limit. The cast of

@@ -33,6 +33,9 @@ type Loader interface {
 	GetBool(key string) (bool, error)
 
 	GetTime(key string) (time.Time, error)
+
+	// GetDuration returns the value of key as a duration. The value must have
+	// a unit, such as 5s or 1m30s. The value 0 is also valid.
 	GetDuration(key string) (time.Duration, error)
 
 	// ListStrings returns the items of the value of name. It splits the value

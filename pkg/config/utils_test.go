@@ -666,6 +666,98 @@ func TestLoad_GetStringRejectsNonScalar(t *testing.T) {
 	require.ErrorContains(t, err, "str:")
 }
 
+func TestGetDuration(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name  string
+		value any
+		want  time.Duration
+	}{
+		{
+			name:  "seconds",
+			value: "5s",
+			want:  5 * time.Second,
+		},
+		{
+			name:  "compound",
+			value: "1m30s",
+			want:  90 * time.Second,
+		},
+		{
+			name:  "trims spaces",
+			value: " 500ms ",
+			want:  500 * time.Millisecond,
+		},
+		{
+			name:  "negative",
+			value: "-1s",
+			want:  -time.Second,
+		},
+		{
+			name:  "zero",
+			value: "0",
+			want:  0,
+		},
+		{
+			name:  "zero with unit",
+			value: "0s",
+			want:  0,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			v := viper.New()
+			v.Set("duration", test.value)
+
+			got, err := NewViperLoader(v).GetDuration("duration")
+			require.NoError(t, err)
+			assert.Equal(t, test.want, got)
+		})
+	}
+
+	for _, test := range []struct {
+		name  string
+		value any
+	}{
+		{
+			name:  "bare number",
+			value: "5",
+		},
+		{
+			name:  "bare fraction",
+			value: "1.5",
+		},
+		{
+			name:  "bare large number",
+			value: "3600",
+		},
+		{
+			name:  "no number",
+			value: "s",
+		},
+		{
+			name:  "unsupported unit",
+			value: "1d",
+		},
+		{
+			name:  "integer value",
+			value: 5,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			v := viper.New()
+			v.Set("duration", test.value)
+
+			_, err := NewViperLoader(v).GetDuration("duration")
+			require.ErrorContains(t, err, "duration: must be a duration with a unit")
+		})
+	}
+}
+
 func TestGetStringTrimmed(t *testing.T) {
 	v := viper.New()
 	v.Set("name", "  demo \t")

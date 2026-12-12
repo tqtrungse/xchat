@@ -72,7 +72,17 @@ func newMockLoader(controller *gomock.Controller, values map[string]string) *con
 		return false, nil
 	}).AnyTimes()
 	loader.EXPECT().GetDuration(gomock.Any()).DoAndReturn(func(key string) (time.Duration, error) {
-		value, _ := time.ParseDuration(values[key])
+		text, exists := values[key]
+		if !exists {
+			return 0, nil
+		}
+		if strings.TrimSpace(text) == "" {
+			return 0, fmt.Errorf("%s: value must not be empty", key)
+		}
+		value, err := time.ParseDuration(strings.TrimSpace(text))
+		if err != nil {
+			return 0, fmt.Errorf("%s: must be a duration with a unit, such as 5s or 1m30s", key)
+		}
 		return value, nil
 	}).AnyTimes()
 	loader.EXPECT().ListStrings(gomock.Any(), gomock.Any()).DoAndReturn(func(name, sep string) ([]string, error) {
