@@ -13,4 +13,7 @@ var (
 	errRejectionsRequired = errors.New("rejection stats are required")
 	errLoggerRequired     = errors.New("logger is required")
 	errRouteNil           = errors.New("route is nil")
+	// errServerBusy goes to the client in the 503 response. It has the same
+	// text as the busy response of the routes.
+	errServerBusy = errors.New("retry again")
 )

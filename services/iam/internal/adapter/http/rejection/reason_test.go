@@ -23,4 +23,5 @@ func TestNames(t *testing.T) {
 	require.Equal(t, "iam_response_write", labels[ResponseWrite])
 	require.Equal(t, "iam_rate_limit", labels[RateLimit])
 	require.Equal(t, "iam_rate_limit_capacity", labels[RateLimitCapacity])
+	require.Equal(t, "iam_in_flight_limit", labels[InFlightLimit])
 }

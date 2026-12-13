@@ -48,6 +48,9 @@ func TestNewServerDefaults(t *testing.T) {
 	require.Equal(t, defaultIdleTimeout, server.httpServer.IdleTimeout)
 	require.Equal(t, defaultMaxHeaderBytes, server.httpServer.MaxHeaderBytes)
 	require.Equal(t, "127.0.0.1:0", server.httpServer.Addr)
+	require.NotNil(t, server.inFlight)
+	require.Equal(t, defaultMaxInFlightRequests, cap(server.inFlight.slots))
+	require.Equal(t, defaultInFlightWait, server.inFlight.wait)
 
 	handler, exists := server.httpServer.Handler.(*gin.Engine)
 	require.True(t, exists)

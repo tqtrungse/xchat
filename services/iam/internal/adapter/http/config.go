@@ -23,6 +23,10 @@ const (
 	// so that the load balancer closes each one first. See IdleTimeout.
 	defaultIdleTimeout    = 75 * time.Second
 	defaultMaxHeaderBytes = 16384
+	// A ticket request uses about 150 µs of CPU. On 4 CPUs, 256 requests that
+	// run at the same time finish in about 10ms. See MaxInFlightRequests.
+	defaultMaxInFlightRequests = 256
+	defaultInFlightWait        = 10 * time.Millisecond
 )
 
 type Config struct {
@@ -121,13 +125,42 @@ type Config struct {
 	//
 	// Default: 16384
 	MaxHeaderBytes int
+
+	// MaxInFlightRequests is the maximum number of /api requests that the
+	// server handles at the same time. Each request takes a slot before the
+	// token check. A request that finds no free slot waits up to InFlightWait,
+	// then gets 503 busy.
+	//
+	// Without a limit, an overload gives each request a smaller share of the
+	// CPU. The requests then pass their deadline after they used the CPU, and
+	// the throughput falls. With a limit, the accepted requests stay fast, and
+	// the other requests get 503 at a low cost.
+	//
+	// Set the value to the throughput of one instance times the latency to
+	// accept when the CPU is full. A value that is too low gives 503 to the
+	// requests of a short burst while the CPU has time free.
+	//
+	// A negative value disables the limit.
+	//
+	// Default: 256
+	MaxInFlightRequests int
+
+	// InFlightWait is the maximum time that a request waits for a free slot.
+	// The wait lets a short burst pass, for example the requests that arrive
+	// during a GC pause. It must be less than WriteTimeout, so that the server
+	// can write the 503 response. A negative value disables the wait: a request
+	// without a free slot gets 503 at once.
+	//
+	// Default: 10ms
+	InFlightWait time.Duration
 }
 
-// LoadConfig reads HTTP, TLS certificate, proxy, and OIDC settings and applies
-// server defaults. A negative timeout disables that timeout.
+// LoadConfig reads HTTP, TLS certificate, proxy, concurrency, and OIDC settings
+// and applies server defaults. A negative timeout disables that timeout.
 // A nil loader is an empty source. LoadConfig returns an error if a required field is
 // empty, if only one TLS file is set, if a proxy is not an IP address or a CIDR
-// range, or if a value has a wrong type.
+// range, if the in-flight wait is not less than the write timeout, or if a value
+// has a wrong type.
 func LoadConfig(loader config.Loader) (Config, error) {
 	var (
 		c   Config
@@ -179,6 +212,16 @@ func LoadConfig(loader config.Loader) (Config, error) {
 			return Config{}, err
 		}
 
+		c.MaxInFlightRequests, err = loader.GetInt("HTTP_MAX_IN_FLIGHT_REQUESTS")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.InFlightWait, err = loader.GetDuration("HTTP_IN_FLIGHT_WAIT")
+		if err != nil {
+			return Config{}, err
+		}
+
 		c.OIDCIssuer, err = loader.GetStringTrimmed("HTTP_SERVER_OIDC_ISSUER")
 		if err != nil {
 			return Config{}, err
@@ -208,9 +251,10 @@ func LoadConfig(loader config.Loader) (Config, error) {
 	return c, nil
 }
 
-// applyDefault puts the default value in each timeout that is zero. It also
-// puts the default value in MaxHeaderBytes if it is zero or negative. A
-// negative timeout stays negative, because it disables that timeout.
+// applyDefault puts the default value in each timeout, in MaxInFlightRequests,
+// and in InFlightWait when the value is zero. It also puts the default value
+// in MaxHeaderBytes if it is zero or negative. A negative value of the other
+// fields stays negative, because it disables that limit.
 func (c *Config) applyDefault() {
 	if c.ReadHeaderTimeout == 0 {
 		c.ReadHeaderTimeout = defaultReadHeaderTimeout
@@ -227,6 +271,12 @@ func (c *Config) applyDefault() {
 	if c.MaxHeaderBytes <= 0 {
 		c.MaxHeaderBytes = defaultMaxHeaderBytes
 	}
+	if c.MaxInFlightRequests == 0 {
+		c.MaxInFlightRequests = defaultMaxInFlightRequests
+	}
+	if c.InFlightWait == 0 {
+		c.InFlightWait = defaultInFlightWait
+	}
 }
 
 // TLSEnabled reports whether the server serves HTTPS. It serves HTTP when the
@@ -236,7 +286,9 @@ func (c *Config) TLSEnabled() bool {
 }
 
 // validate returns an error if a required field is empty, if only one TLS file
-// is set, or if a trusted proxy is not an IP address or a CIDR range.
+// is set, if a trusted proxy is not an IP address or a CIDR range, or if the
+// in-flight wait is not less than the write timeout. Call it after
+// applyDefault, so that it checks the values that the server uses.
 func (c *Config) validate() error {
 	if len(c.Addr) == 0 {
 		return errors.New("HTTP_SERVER_ADDR is required")
@@ -250,6 +302,14 @@ func (c *Config) validate() error {
 		if !isIPOrPrefix(proxy) {
 			return fmt.Errorf("HTTP_SERVER_TRUSTED_PROXIES: %q is not an IP address or a CIDR range", proxy)
 		}
+	}
+	// A negative write timeout puts no upper limit on the wait.
+	if c.InFlightWait > 0 && c.WriteTimeout > 0 && c.InFlightWait >= c.WriteTimeout {
+		return fmt.Errorf(
+			"HTTP_IN_FLIGHT_WAIT (%s) must be less than HTTP_WRITE_TIMEOUT (%s)",
+			c.InFlightWait,
+			c.WriteTimeout,
+		)
 	}
 	if len(c.OIDCIssuer) == 0 {
 		return errors.New("HTTP_SERVER_OIDC_ISSUER is required")
