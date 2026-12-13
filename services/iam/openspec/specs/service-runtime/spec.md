@@ -81,12 +81,20 @@ The probes need no token and do not go to the access log.
 
 ### Requirement: HTTP server limits
 IAM SHALL apply these limits, each configurable: read header 5s, read 10s, write
-30s, idle 15s, and request headers 16384 bytes. A negative timeout disables it.
+30s, idle 75s, and request headers 16384 bytes. A negative timeout disables it.
 The deadline of each use case SHALL be positive and less than the write timeout.
+Behind a load balancer, the idle timeout of IAM MUST be longer than the idle
+timeout of the load balancer, so that the load balancer closes each idle
+connection first. The default of 75s is longer than the 60s default of the AWS
+ALB and of an NGINX upstream.
 
 #### Scenario: Slow client headers
 - **WHEN** a client sends the headers slower than the read header timeout
 - **THEN** IAM closes the connection
+
+#### Scenario: Idle connection of a load balancer
+- **WHEN** a load balancer with an idle timeout of 60s keeps a connection to IAM open without a request, and IAM uses the default idle timeout
+- **THEN** IAM does not close the connection before 75s, so the load balancer closes it first
 
 #### Scenario: Use case deadline not less than the write timeout
 - **WHEN** a use case deadline is not positive or is not less than the write timeout

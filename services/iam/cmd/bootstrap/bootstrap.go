@@ -25,7 +25,7 @@ import (
 
 const shutdownTimeout = 30 * time.Second
 
-// Run constructs IAM's dependencies, starts its HTTPS API, and shuts it down
+// Run constructs IAM's dependencies, starts its HTTP API, and shuts it down
 // gracefully when ctx is canceled. The graceful shutdown waits no more than
 // shutdownTimeout for active requests. A canceled abort ends that wait early:
 // the server closes each connection at once. Run flushes the logger after a
@@ -107,7 +107,14 @@ func Run(ctx, abort context.Context, env config.Env) (retErr error) {
 	serverResult := make(chan error, 1)
 	go func() { serverResult <- server.Run() }()
 
-	logger.Info("starting IAM HTTP server", zap.String("address", httpConfig.Addr))
+	// The log shows the transport, so that an operator can see an IAM that
+	// serves HTTP without a load balancer in front of it.
+	logger.Info(
+		"starting IAM HTTP server",
+		zap.String("address", httpConfig.Addr),
+		zap.Bool("tls", httpConfig.TLSEnabled()),
+		zap.Int("trusted_proxies", len(httpConfig.TrustedProxies)),
+	)
 	syncLogger(logger)
 
 	select {

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"runtime/debug"
@@ -39,7 +40,9 @@ type Mounter interface {
 	Mount(group *gin.RouterGroup)
 }
 
-// Server serves the IAM HTTP API over HTTPS with a gin router.
+// Server serves the IAM HTTP API with a gin router. It serves HTTPS when the
+// config has a certificate, and HTTP behind a load balancer that ends TLS
+// when the config has none.
 type Server struct {
 	engine     *gin.Engine
 	httpServer *http.Server
@@ -132,9 +135,10 @@ func buildServer(
 		bearerRealm: config.BearerRealm,
 	}
 
-	// Do not trust the forwarding headers of a proxy by default. A deployment
-	// behind a trusted proxy must call SetTrustedProxies with the proxy CIDRs.
-	err := s.engine.SetTrustedProxies(nil)
+	// Trust the forwarding headers only from the proxies of the config. With
+	// an empty list, gin trusts no proxy, and the client IP is the IP of the
+	// TCP peer, so a client cannot send a false client IP.
+	err := s.engine.SetTrustedProxies(config.TrustedProxies)
 	if err != nil {
 		return nil, fmt.Errorf("set trusted proxies: %w", err)
 	}
@@ -199,11 +203,29 @@ func (s *Server) Ready() bool {
 	return s.auth.Ready()
 }
 
-// Run listens on Config.Addr and serves HTTPS. Run returns nil after Shutdown.
-// Run returns an error if the server cannot listen on the address or cannot
-// load the certificate.
+// Run listens on Config.Addr and serves HTTPS, or HTTP when the config has no
+// certificate. Run returns nil after Shutdown. Run returns an error if the
+// server cannot listen on the address or cannot load the certificate.
 func (s *Server) Run() error {
-	err := s.httpServer.ListenAndServeTLS(s.certFile, s.keyFile)
+	listener, err := net.Listen("tcp", s.httpServer.Addr)
+	if err != nil {
+		return fmt.Errorf("serve %s: %w", s.httpServer.Addr, err)
+	}
+	// Serve closes the listener when it returns. ServeTLS does not close it
+	// when the certificate does not load.
+	defer func() { _ = listener.Close() }()
+	return s.serve(listener)
+}
+
+// serve serves HTTPS on listener when the config has a certificate, and HTTP
+// when it has none. serve returns nil after Shutdown.
+func (s *Server) serve(listener net.Listener) error {
+	var err error
+	if len(s.certFile) == 0 {
+		err = s.httpServer.Serve(listener)
+	} else {
+		err = s.httpServer.ServeTLS(listener, s.certFile, s.keyFile)
+	}
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("serve %s: %w", s.httpServer.Addr, err)
 	}

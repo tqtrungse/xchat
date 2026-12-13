@@ -60,11 +60,11 @@ The behavior of IAM is in `services/iam/openspec/specs`:
 | Spec                     | Content                                                     |
 | ------------------------ | ----------------------------------------------------------- |
 | `request-authentication` | Bearer token, the `ext` claim, and the phone hash contract  |
-| `http-api`               | Shared rules: HTTPS, body limits, error format, `busy`      |
+| `http-api`               | Shared rules: transport, body limits, error format, `busy`  |
 | `device-registration`    | `POST /api/device/register`                                 |
 | `password-credential`    | Client derivation of the credential, test vectors, storage |
 | `device-ticket`          | `POST /api/device/ticket` and the ticket format             |
-| `service-runtime`        | Configuration, health probes, and shutdown                  |
+| `service-runtime`        | Configuration, health probes, limits, and shutdown          |
 
 Run `openspec list --specs` or `openspec show <spec>` from `services/iam`. A
 change of behavior starts as a proposal in `services/iam/openspec/changes`.

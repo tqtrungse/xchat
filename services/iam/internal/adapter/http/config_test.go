@@ -16,10 +16,17 @@ import (
 )
 
 func requiredLoader() *viper.Viper {
-	l := viper.New()
-	l.Set("HTTP_SERVER_ADDR", ":8443")
+	l := requiredLoaderWithoutTLS()
 	l.Set("HTTP_SERVER_CERT_FILE", "cert.pem")
 	l.Set("HTTP_SERVER_KEY_FILE", "key.pem")
+	return l
+}
+
+// requiredLoaderWithoutTLS sets only the required keys. The TLS keys are
+// absent, so the config serves HTTP.
+func requiredLoaderWithoutTLS() *viper.Viper {
+	l := viper.New()
+	l.Set("HTTP_SERVER_ADDR", ":8443")
 	l.Set("HTTP_SERVER_OIDC_ISSUER", "https://issuer.example")
 	l.Set("HTTP_SERVER_OIDC_AUDIENCE", "xchat")
 	l.Set("HTTP_SERVER_OIDC_JWKS_URL", "https://issuer.example/.well-known/jwks.json")
@@ -37,7 +44,7 @@ func TestConfigLoadDefaults(t *testing.T) {
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       15 * time.Second,
+		IdleTimeout:       75 * time.Second,
 		MaxHeaderBytes:    16384,
 	}
 
@@ -58,16 +65,6 @@ func TestConfigLoadRequiredFields(t *testing.T) {
 			name:    "addr",
 			missing: "HTTP_SERVER_ADDR",
 			wantErr: "HTTP_SERVER_ADDR is required",
-		},
-		{
-			name:    "cert file",
-			missing: "HTTP_SERVER_CERT_FILE",
-			wantErr: "HTTP_SERVER_CERT_FILE and HTTP_SERVER_KEY_FILE are required; IAM serves HTTPS",
-		},
-		{
-			name:    "key file",
-			missing: "HTTP_SERVER_KEY_FILE",
-			wantErr: "HTTP_SERVER_CERT_FILE and HTTP_SERVER_KEY_FILE are required; IAM serves HTTPS",
 		},
 		{
 			name:    "OIDC issuer",
@@ -107,6 +104,114 @@ func TestConfigLoadRequiredFields(t *testing.T) {
 	})
 }
 
+func TestConfigLoadTLSFiles(t *testing.T) {
+	const pairErr = "set both HTTP_SERVER_CERT_FILE and HTTP_SERVER_KEY_FILE for HTTPS, or neither for HTTP"
+
+	for _, tc := range []struct {
+		name        string
+		certFile    string
+		keyFile     string
+		wantTLS     bool
+		wantErr     string
+		wantCertKey [2]string
+	}{
+		{
+			name:        "both files serve HTTPS",
+			certFile:    " cert.pem ",
+			keyFile:     " key.pem ",
+			wantTLS:     true,
+			wantCertKey: [2]string{"cert.pem", "key.pem"},
+		},
+		{
+			name:     "no file serves HTTP",
+			certFile: " ",
+			keyFile:  "",
+			wantTLS:  false,
+		},
+		{
+			name:     "certificate without key",
+			certFile: "cert.pem",
+			keyFile:  " ",
+			wantErr:  pairErr,
+		},
+		{
+			name:     "key without certificate",
+			certFile: "",
+			keyFile:  "key.pem",
+			wantErr:  pairErr,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := requiredLoader()
+			l.Set("HTTP_SERVER_CERT_FILE", tc.certFile)
+			l.Set("HTTP_SERVER_KEY_FILE", tc.keyFile)
+
+			got, err := LoadConfig(config.NewViperLoader(l))
+			if len(tc.wantErr) > 0 {
+				require.EqualError(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.wantTLS, got.TLSEnabled())
+			require.Equal(t, tc.wantCertKey, [2]string{got.CertFile, got.KeyFile})
+		})
+	}
+
+	t.Run("absent keys serve HTTP", func(t *testing.T) {
+		got, err := LoadConfig(config.NewViperLoader(requiredLoaderWithoutTLS()))
+		require.NoError(t, err)
+		require.False(t, got.TLSEnabled())
+	})
+}
+
+func TestConfigLoadTrustedProxies(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		value   string
+		want    []string
+		wantErr string
+	}{
+		{
+			name:  "empty",
+			value: " ",
+			want:  nil,
+		},
+		{
+			name:  "addresses and ranges",
+			value: " 10.0.0.0/16, 192.0.2.10 ,2001:db8::/32,, ::1 ",
+			want:  []string{"10.0.0.0/16", "192.0.2.10", "2001:db8::/32", "::1"},
+		},
+		{
+			name:    "host name",
+			value:   "10.0.0.0/16,lb.internal",
+			wantErr: `HTTP_SERVER_TRUSTED_PROXIES: "lb.internal" is not an IP address or a CIDR range`,
+		},
+		{
+			name:    "bad prefix length",
+			value:   "10.0.0.0/33",
+			wantErr: `HTTP_SERVER_TRUSTED_PROXIES: "10.0.0.0/33" is not an IP address or a CIDR range`,
+		},
+		{
+			name:    "IPv6 zone",
+			value:   "fe80::1%eth0",
+			wantErr: `HTTP_SERVER_TRUSTED_PROXIES: "fe80::1%eth0" is not an IP address or a CIDR range`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := requiredLoader()
+			l.Set("HTTP_SERVER_TRUSTED_PROXIES", tc.value)
+
+			got, err := LoadConfig(config.NewViperLoader(l))
+			if len(tc.wantErr) > 0 {
+				require.EqualError(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got.TrustedProxies)
+		})
+	}
+}
+
 func TestConfigLoadTimeouts(t *testing.T) {
 	keys := []string{
 		"HTTP_READ_HEADER_TIMEOUT",
@@ -118,7 +223,7 @@ func TestConfigLoadTimeouts(t *testing.T) {
 		5 * time.Second,
 		10 * time.Second,
 		30 * time.Second,
-		15 * time.Second,
+		75 * time.Second,
 	}
 
 	for _, tc := range []struct {

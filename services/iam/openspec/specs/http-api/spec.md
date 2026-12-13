@@ -7,13 +7,25 @@ the error format, temporary failures, and what a response must never contain.
 
 ## Requirements
 
-### Requirement: HTTPS only
-IAM SHALL serve its API only over HTTPS. IAM SHALL NOT start without a
-certificate file and a key file.
+### Requirement: Transport security
+IAM SHALL serve HTTPS when `HTTP_SERVER_CERT_FILE` and `HTTP_SERVER_KEY_FILE`
+are both set. IAM SHALL serve HTTP without TLS when both are empty. IAM SHALL
+NOT start when only one of them is set. A client SHALL always reach IAM over
+TLS: when IAM serves HTTP, a load balancer or a reverse proxy MUST end the TLS
+of the clients, and the deployment MUST NOT let a client reach the port of IAM
+directly. IAM SHALL log at start whether it serves TLS.
 
-#### Scenario: Missing certificate
-- **WHEN** `HTTP_SERVER_CERT_FILE` or `HTTP_SERVER_KEY_FILE` is empty
-- **THEN** IAM does not start
+#### Scenario: Certificate and key
+- **WHEN** `HTTP_SERVER_CERT_FILE` and `HTTP_SERVER_KEY_FILE` are both set
+- **THEN** IAM serves HTTPS with this certificate
+
+#### Scenario: TLS at the load balancer
+- **WHEN** `HTTP_SERVER_CERT_FILE` and `HTTP_SERVER_KEY_FILE` are both empty
+- **THEN** IAM serves HTTP without TLS
+
+#### Scenario: Only one TLS file
+- **WHEN** only one of `HTTP_SERVER_CERT_FILE` and `HTTP_SERVER_KEY_FILE` is set
+- **THEN** IAM does not start and opens no database connection
 
 ### Requirement: Authenticated API prefix
 IAM SHALL put each business route under `/api` and SHALL authenticate each request
@@ -79,10 +91,22 @@ request body.
 - **THEN** the log entry has the method, the route pattern, the status, the latency, and the client IP
 - **AND** it has no token, password value, or key
 
-### Requirement: Forwarding headers are not trusted
-IAM SHALL NOT trust `X-Forwarded-For` or similar headers for the client IP by
-default.
+### Requirement: Forwarding headers only from trusted proxies
+IAM SHALL take the client IP from `X-Forwarded-For` or `X-Real-IP` only when the
+TCP peer is in `HTTP_SERVER_TRUSTED_PROXIES`, a comma-separated list of IP
+addresses and CIDR ranges. The list is empty by default, and then IAM trusts no
+forwarding header. The list SHALL contain only the addresses of the load
+balancers. IAM SHALL NOT start when an item of the list is not an IP address or
+a CIDR range.
 
 #### Scenario: Spoofed header
-- **WHEN** a client sends `X-Forwarded-For: 10.0.0.1`
+- **WHEN** a client that is not a trusted proxy sends `X-Forwarded-For: 10.0.0.1`
 - **THEN** the access log records the IP of the TCP peer
+
+#### Scenario: Request through a trusted proxy
+- **WHEN** the TCP peer is in `HTTP_SERVER_TRUSTED_PROXIES` and the request has `X-Forwarded-For: 198.51.100.1, 203.0.113.7`
+- **THEN** the access log records `203.0.113.7`, the last address that is not a trusted proxy
+
+#### Scenario: Trusted proxy not valid
+- **WHEN** an item of `HTTP_SERVER_TRUSTED_PROXIES` is not an IP address or a CIDR range
+- **THEN** IAM does not start and opens no database connection
