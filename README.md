@@ -29,7 +29,7 @@ services/
     openspec/        specs and change proposals of IAM (OpenSpec)
   internal/shared/   module xchat/services/internal/shared: types that several
                      services share
-deploy/              docker compose, Keycloak realm, database migrator image
+deploy/              docker compose, Keycloak realm, images, load balancer examples
 scripts/             helper scripts that the tasks call
 Taskfile.yaml        common commands: run `task` to list them
 ```
@@ -70,4 +70,6 @@ Run `openspec list --specs` or `openspec show <spec>` from `services/iam`. A
 change of behavior starts as a proposal in `services/iam/openspec/changes`.
 
 Each configuration key is in `services/iam/cmd/.template.env` with its default.
-For local development with Keycloak, see `deploy/auth/local/README.md`.
+For local development with Keycloak, see `deploy/auth/local/README.md`. To run
+IAM behind a load balancer that ends TLS (AWS ALB or NGINX), see
+`deploy/iam/README.md`.

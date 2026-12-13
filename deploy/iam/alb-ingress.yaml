@@ -1,0 +1,58 @@
+# Example: IAM behind an AWS Application Load Balancer that ends TLS.
+#
+# The AWS Load Balancer Controller makes the ALB from this Ingress. Replace the
+# host name and the certificate ARN. IAM must serve HTTP: leave
+# HTTP_SERVER_CERT_FILE and HTTP_SERVER_KEY_FILE empty. See README.md.
+apiVersion: v1
+kind: Service
+metadata:
+  name: iam
+spec:
+  selector:
+    app: iam
+  ports:
+    - name: http
+      port: 2008
+      targetPort: 2008
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: iam
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    # The ALB sends each request to the IP of a pod, not to a node port.
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS": 443}]'
+    # An ACM certificate with the key algorithm EC_prime256v1 (ECDSA P-256).
+    alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:REGION:ACCOUNT:certificate/ID
+    # The default of the controller is ELBSecurityPolicy-2016-08, which has no
+    # TLS 1.3. The listener policy also selects the policy for the targets.
+    alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
+    # TLS ends at the ALB. The ALB keeps connections to IAM open and sends the
+    # requests of many clients on them.
+    alb.ingress.kubernetes.io/backend-protocol: HTTP
+    alb.ingress.kubernetes.io/backend-protocol-version: HTTP1
+    # The health check goes to each pod directly. IAM answers /readyz with 204
+    # when it can verify a token, and the ALB expects 200 by default.
+    alb.ingress.kubernetes.io/healthcheck-protocol: HTTP
+    alb.ingress.kubernetes.io/healthcheck-path: /readyz
+    alb.ingress.kubernetes.io/success-codes: "204"
+    # This value must be less than HTTP_IDLE_TIMEOUT of IAM (default 75s).
+    alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=60
+    # IAM waits up to 30s for the active requests after SIGTERM.
+    alb.ingress.kubernetes.io/target-group-attributes: deregistration_delay.timeout_seconds=30
+spec:
+  ingressClassName: alb
+  rules:
+    - host: iam.example.com
+      http:
+        paths:
+          # Only the API is public. The probes stay inside the cluster.
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: iam
+                port:
+                  number: 2008
