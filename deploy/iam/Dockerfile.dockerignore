@@ -1,0 +1,15 @@
+# The build context is the root of the repository. Send only the modules that
+# the IAM build needs. BuildKit reads this file because its name is the name
+# of the Dockerfile with the suffix .dockerignore.
+*
+!pkg/
+!services/internal/shared/
+!services/iam/
+
+# Local config, keys, and certificates must not go into the build context.
+**/.env
+**/.local.env
+**/.prod.env
+**/.local.crt
+**/.local.key
+**/.local.hub-descriptor.json
