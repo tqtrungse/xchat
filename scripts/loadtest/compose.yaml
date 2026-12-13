@@ -1,0 +1,138 @@
+# The stack of the IAM load test. See README.md.
+#
+# The stack is separate from deploy/local-docker-compose.yaml: it has its own
+# project name, its own MySQL volume, and no host port. A load test cannot
+# change the local development data.
+#
+# The passwords are for this local stack only. No port is published, so only
+# the containers of the stack can use them.
+name: xchat-loadtest
+
+x-loadtest-logging: &loadtest-logging
+  # IAM writes one access log line for each request. Rotate the log, so a run of
+  # millions of requests does not fill the disk.
+  driver: local
+  options:
+    max-size: 50m
+    max-file: "2"
+
+services:
+  mysql:
+    image: mysql:8.0
+    cpus: 3
+    environment:
+      MYSQL_ROOT_PASSWORD: loadtest-root
+      MYSQL_DATABASE: xchat_loadtest
+      MYSQL_USER: xchat
+      MYSQL_PASSWORD: loadtest
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: [ "CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent" ]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    logging: *loadtest-logging
+
+  # A local AWS Secrets Manager. `loadtest secrets` creates the key rings of IAM
+  # in it. moto keeps them in memory only, so `task loadtest:up` creates them
+  # again after a restart.
+  secrets:
+    image: motoserver/moto:5.2.6
+    cpus: 0.5
+    logging: *loadtest-logging
+
+  iam:
+    build:
+      context: ../..
+      dockerfile: deploy/iam/Dockerfile
+    image: xchat-iam:loadtest
+    # The CPU limit of one IAM pod. GOMAXPROCS has the same value, so the Go
+    # scheduler does not run more threads than the limit allows.
+    cpus: 4
+    depends_on:
+      mysql:
+        condition: service_healthy
+      secrets:
+        condition: service_started
+    environment:
+      GOMAXPROCS: "4"
+      # The AWS SDK reads these values from the environment. The access key and
+      # the region must match secretsAuthorization in secrets.go.
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+      AWS_ENDPOINT_URL_SECRETS_MANAGER: http://secrets:5000
+      AWS_EC2_METADATA_DISABLED: "true"
+      AWS_CONFIG_FILE: /dev/null
+      AWS_SHARED_CREDENTIALS_FILE: /dev/null
+      # run.sh sets these values for each scenario. With empty TLS files, IAM
+      # serves HTTP, as behind a load balancer that ends TLS.
+      HTTP_SERVER_CERT_FILE: ${LOADTEST_CERT_FILE:-}
+      HTTP_SERVER_KEY_FILE: ${LOADTEST_KEY_FILE:-}
+      SQL_DATABASE_INTERPOLATE_PARAMS: ${LOADTEST_INTERPOLATE:-true}
+      SQL_DATABASE_MAX_OPEN_CONNS: ${LOADTEST_DB_CONNS:-8}
+      # The same value as the open connections, so the pool does not close and
+      # open connections under load. Otherwise the test measures that churn.
+      SQL_DATABASE_MAX_IDLE_CONNS: ${LOADTEST_DB_CONNS:-8}
+    volumes:
+      - ./iam.env:/app/.prod.env:ro
+      - ./.data:/data:ro
+    sysctls:
+      net.core.somaxconn: 65535
+    ulimits:
+      nofile: 262144
+    logging: *loadtest-logging
+
+  # The identity provider of the test: it serves the public key of the issuer.
+  # IAM accepts an http JWKS URL only on a loopback address, so this container
+  # shares the network namespace of IAM and listens on 127.0.0.1:8899.
+  issuer:
+    build:
+      context: .
+    image: xchat-loadtest-tools:local
+    network_mode: service:iam
+    depends_on:
+      - iam
+    cpus: 0.5
+    volumes:
+      - ./.data:/data:ro
+    command: [ "loadtest", "serve-jwks", "-key", "/data/issuer.key", "-addr", "127.0.0.1:8899" ]
+    logging: *loadtest-logging
+
+  # One-shot containers. run.sh and the Taskfile start them with
+  # `docker compose run`.
+  dbmigrator:
+    profiles: [ "tools" ]
+    build:
+      context: ../../deploy
+      dockerfile: ./dbmigrator/Dockerfile
+    depends_on:
+      mysql:
+        condition: service_healthy
+    volumes:
+      - ../../services/iam/database/schemas:/schemas:ro
+      - ./ridgepole.yaml:/config/ridgepole.yaml:ro
+    command: [ "ridgepole", "-E", "loadtest", "-c", "/config/ridgepole.yaml", "-f", "/schemas/Schemafile", "--apply" ]
+
+  tools:
+    profiles: [ "tools" ]
+    image: xchat-loadtest-tools:local
+    # The load generator. It has its own CPUs, so it does not take CPU from IAM.
+    cpus: 4
+    volumes:
+      - ./.data:/data
+    sysctls:
+      # A scenario without keep-alive opens a new connection for each request.
+      # A wide port range lets one client make many connections each second.
+      net.ipv4.ip_local_port_range: "1024 65535"
+      # Without TLS the client often closes the connection first, so its ports
+      # stay in TIME_WAIT for 60 s. At 5 000 new connections each second, the
+      # port range is empty after some seconds. Reuse lets the client use a
+      # port in TIME_WAIT for a new connection.
+      net.ipv4.tcp_tw_reuse: "1"
+    ulimits:
+      nofile: 262144
+
+volumes:
+  mysql-data:

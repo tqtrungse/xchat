@@ -44,3 +44,5 @@ profile.cov
 
 # Scripts
 scripts/affected/affected
+# Keys, certificates, tokens, and results of the load test
+scripts/loadtest/.data/

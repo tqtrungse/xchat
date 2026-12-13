@@ -1,0 +1,51 @@
+version: '3'
+
+# The load test of IAM. See scripts/loadtest/README.md.
+
+tasks:
+  up:
+    desc: Build the images and start the load test stack
+    dir: '{{.TASKFILE_DIR}}'
+    cmds:
+      - bash run.sh up
+
+  seed:
+    desc: Write the test users, devices, and vegeta targets (LOADTEST_USERS, default 150000)
+    dir: '{{.TASKFILE_DIR}}'
+    cmds:
+      - bash run.sh seed
+
+  smoke:
+    desc: Check the load test setup on a new IAM process
+    dir: '{{.TASKFILE_DIR}}'
+    cmds:
+      - bash run.sh smoke
+
+  run:
+    desc: Run one load test scenario (SCENARIO=A|B|C|D)
+    dir: '{{.TASKFILE_DIR}}'
+    requires:
+      vars: [ SCENARIO ]
+    cmds:
+      - bash run.sh scenario {{.SCENARIO}}
+
+  test:
+    desc: Run the tests of the loadtest command
+    dir: '{{.TASKFILE_DIR}}'
+    env:
+      GOWORK: 'off'
+    cmds:
+      - go vet ./...
+      - go test ./...
+
+  down:
+    desc: Stop the load test stack, and keep its database
+    dir: '{{.TASKFILE_DIR}}'
+    cmds:
+      - bash run.sh down
+
+  clean:
+    desc: Stop the load test stack, and remove its database and .data
+    dir: '{{.TASKFILE_DIR}}'
+    cmds:
+      - bash run.sh clean
