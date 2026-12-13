@@ -62,8 +62,12 @@ type cpuSample struct {
 
 // stepResult is one row of the table.
 type stepResult struct {
-	targetRate      int
-	report          vegetaReport
+	targetRate int
+	report     vegetaReport
+	// successReport has only the 2xx responses. Above the capacity of IAM, a
+	// fast 503 lowers the latency of the full report, so the table shows the
+	// latency of the 2xx responses too. It is nil for a run without the file.
+	successReport   *vegetaReport
 	mysqlQuestions  int64
 	iamCores        float64
 	mysqlCores      float64
@@ -112,14 +116,16 @@ func loadResults(resultDir string, vegetaCPUs float64) ([]stepResult, error) {
 
 	results := make([]stepResult, 0, len(steps))
 	for _, step := range steps {
-		var report vegetaReport
-		content, err := os.ReadFile(filepath.Join(resultDir, fmt.Sprintf("step-%d.json", step.targetRate)))
+		report, err := readReport(filepath.Join(resultDir, fmt.Sprintf("step-%d.json", step.targetRate)))
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read the report of step %d: %w", step.targetRate, err)
 		}
-		err = json.Unmarshal(content, &report)
-		if err != nil {
-			return nil, fmt.Errorf("parse the report of step %d: %w", step.targetRate, err)
+		successReport, err := readReport(filepath.Join(resultDir, fmt.Sprintf("step-%d-2xx.json", step.targetRate)))
+		switch {
+		case err == nil:
+			step.successReport = &successReport
+		case !errors.Is(err, os.ErrNotExist):
+			return nil, fmt.Errorf("read the 2xx report of step %d: %w", step.targetRate, err)
 		}
 
 		step.report = report
@@ -133,6 +139,20 @@ func loadResults(resultDir string, vegetaCPUs float64) ([]stepResult, error) {
 		results = append(results, step)
 	}
 	return results, nil
+}
+
+// readReport reads one `vegeta report -type=json` file.
+func readReport(path string) (vegetaReport, error) {
+	var report vegetaReport
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return vegetaReport{}, err
+	}
+	err = json.Unmarshal(content, &report)
+	if err != nil {
+		return vegetaReport{}, err
+	}
+	return report, nil
 }
 
 // applyCPUSamples sets the average CPU of each container in the window of the
@@ -258,20 +278,27 @@ func writeTable(output io.Writer, scenario string, results []stepResult) {
 	if scenario != "" {
 		_, _ = fmt.Fprintf(output, "```\n%s\n```\n\n", scenario)
 	}
-	_, _ = fmt.Fprintln(output, "| Target req/s | 2xx req/s | Success | p50 | p95 | p99 | Status codes | IAM CPU | MySQL CPU | vegeta CPU | MySQL QPS | Valid |")
-	_, _ = fmt.Fprintln(output, "|---|---|---|---|---|---|---|---|---|---|---|---|")
+	_, _ = fmt.Fprintln(output, "| Target req/s | 2xx req/s | Success | p50 | p95 | p99 | 2xx p50 | 2xx p99 | Status codes | IAM CPU | MySQL CPU | vegeta CPU | MySQL QPS | Valid |")
+	_, _ = fmt.Fprintln(output, "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
 	for _, result := range results {
 		valid := "yes"
 		if result.generatorLimits {
 			valid = "no: vegeta limits"
 		}
-		_, _ = fmt.Fprintf(output, "| %d | %.0f | %.1f%% | %s | %s | %s | %s | %s | %s | %s | %.0f | %s |\n",
+		successP50, successP99 := "-", "-"
+		if result.successReport != nil {
+			successP50 = formatLatency(result.successReport.Latencies.P50)
+			successP99 = formatLatency(result.successReport.Latencies.P99)
+		}
+		_, _ = fmt.Fprintf(output, "| %d | %.0f | %.1f%% | %s | %s | %s | %s | %s | %s | %s | %s | %s | %.0f | %s |\n",
 			result.targetRate,
 			result.report.Throughput,
 			result.report.Success*100,
 			formatLatency(result.report.Latencies.P50),
 			formatLatency(result.report.Latencies.P95),
 			formatLatency(result.report.Latencies.P99),
+			successP50,
+			successP99,
 			formatStatusCodes(result.report.StatusCodes),
 			formatCores(result.iamCores, result.hasCPUSamples),
 			formatCores(result.mysqlCores, result.hasCPUSamples),

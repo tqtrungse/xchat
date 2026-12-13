@@ -39,6 +39,12 @@ func TestLoadResultsJoinsReportsAndCPU(t *testing.T) {
 		"requests": 600000, "rate": 30000, "throughput": 20000, "success": 0.6,
 		"status_codes": {"200": 400000, "503": 200000}
 	}`)
+	// Only the second step has a 2xx report, as a run before the 2xx reports.
+	writeTestFile(t, filepath.Join(resultDir, "step-40000-2xx.json"), `{
+		"latencies": {"50th": 3000000, "95th": 7000000, "99th": 12000000},
+		"requests": 400000, "success": 1,
+		"status_codes": {"200": 400000}
+	}`)
 	writeTestFile(t, filepath.Join(resultDir, statsFile), strings.Join([]string{
 		"101,xchat-loadtest-iam-1,900.00%",
 		"106,xchat-loadtest-iam-1,300.00%",
@@ -78,10 +84,23 @@ func TestLoadResultsJoinsReportsAndCPU(t *testing.T) {
 
 	var output bytes.Buffer
 	writeTable(&output, "SCENARIO=A", results)
-	if !strings.Contains(output.String(), "| 1000 | 999 | 100.0% | 2ms | 5ms | 9ms | 200:20000 | 2.00 | 0.50 | 1.20 | 1000 | yes |") {
+	if !strings.Contains(output.String(), "| 1000 | 999 | 100.0% | 2ms | 5ms | 9ms | - | - | 200:20000 | 2.00 | 0.50 | 1.20 | 1000 | yes |") {
 		t.Fatalf("table row is wrong:\n%s", output.String())
 	}
-	if !strings.Contains(output.String(), "200:400000 503:200000") || !strings.Contains(output.String(), "no: vegeta limits") {
+	if !strings.Contains(output.String(), "| 3ms | 12ms | 200:400000 503:200000 |") || !strings.Contains(output.String(), "no: vegeta limits") {
 		t.Fatalf("second row is wrong:\n%s", output.String())
+	}
+}
+
+func TestLoadResultsRejectsBadSuccessReport(t *testing.T) {
+	resultDir := t.TempDir()
+	writeTestFile(t, filepath.Join(resultDir, stepsFile), "1000,20000\n")
+	writeTestFile(t, filepath.Join(resultDir, statsFile), "")
+	writeTestFile(t, filepath.Join(resultDir, "step-1000.json"), `{"requests": 1}`)
+	writeTestFile(t, filepath.Join(resultDir, "step-1000-2xx.json"), `{`)
+
+	_, err := loadResults(resultDir, 4)
+	if err == nil || !strings.Contains(err.Error(), "read the 2xx report of step 1000") {
+		t.Fatalf("want an error for the 2xx report, got %v", err)
 	}
 }
