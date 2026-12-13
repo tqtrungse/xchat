@@ -10,6 +10,9 @@ includes:
   shared:
     taskfile: ./services/internal/shared/Taskfile.yaml
 
+  loadtest:
+    taskfile: ./scripts/loadtest/Taskfile.yaml
+
 tasks:
   default:
     cmds:

@@ -1,0 +1,9 @@
+# The database of the load test stack in compose.yaml. The password is for
+# that local stack only.
+loadtest:
+  adapter: mysql2
+  host: mysql
+  port: 3306
+  database: xchat_loadtest
+  username: xchat
+  password: loadtest
