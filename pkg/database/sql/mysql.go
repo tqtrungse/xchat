@@ -193,6 +193,7 @@ func (m *mysql) Open(ctx context.Context, config Config) (func() error, error) {
 			config.DialTimeout,
 			config.ReadTimeout,
 			config.WriteTimeout,
+			config.InterpolateParams,
 			false,
 		),
 		config.Pool,
@@ -244,6 +245,7 @@ func (m *mysql) Open(ctx context.Context, config Config) (func() error, error) {
 				config.DialTimeout,
 				config.ReadTimeout,
 				config.WriteTimeout,
+				config.InterpolateParams,
 				false,
 			),
 			config.Pool,
@@ -387,6 +389,10 @@ func (m *mysql) buildLogger(config Config) gormlogger.Interface {
 // It uses Config and FormatDSN from go-sql-driver/mysql, and not a
 // fmt.Sprintf of its own. Therefore, a username or a password that holds '@',
 // ':' or '/' cannot break the DSN.
+//
+// The charset is always utf8mb4. interpolateParams needs a charset in which the
+// escape byte '\' is never a part of a multibyte character. Do not change the
+// charset, and do not set multiStatements with interpolateParams.
 func buildMySqlDSN(
 	user string,
 	password string,
@@ -395,6 +401,7 @@ func buildMySqlDSN(
 	dialTimeout time.Duration,
 	readTimeout time.Duration,
 	writeTimeout time.Duration,
+	interpolateParams bool,
 	multiStatements bool,
 ) string {
 	config := gomysql.NewConfig()
@@ -408,6 +415,7 @@ func buildMySqlDSN(
 	config.Timeout = dialTimeout
 	config.ReadTimeout = readTimeout
 	config.WriteTimeout = writeTimeout
+	config.InterpolateParams = interpolateParams
 	config.MultiStatements = multiStatements
 	config.ParseTime = true
 	return config.FormatDSN()

@@ -75,6 +75,21 @@ type Config struct {
 	// user data.
 	LogParameters bool
 
+	// InterpolateParams makes the driver put the parameters of a statement
+	// into the SQL text. A statement with parameters then needs one round trip
+	// to the server. Without it, the driver prepares the statement, executes
+	// it, and closes it, which needs two round trips.
+	//
+	// The driver escapes each parameter, so the server gets the parameters in
+	// the SQL text and not apart from it. The escape is safe because each
+	// connection uses utf8mb4 and does not allow multiple statements. The driver
+	// refuses this setting with a charset that is not safe for the escape. A
+	// caller must still give each value as a parameter. Do not put a value in
+	// the SQL text.
+	//
+	// Default: false
+	InterpolateParams bool
+
 	// Pool is the configuration of the database connection pool.
 	Pool PoolConfig
 }
@@ -113,6 +128,11 @@ func LoadConfig(loader config.Loader) (Config, error) {
 		}
 
 		c.LogParameters, err = loader.GetBool("SQL_DATABASE_LOG_PARAMETERS")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.InterpolateParams, err = loader.GetBool("SQL_DATABASE_INTERPOLATE_PARAMS")
 		if err != nil {
 			return Config{}, err
 		}

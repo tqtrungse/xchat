@@ -69,6 +69,42 @@ func TestConfigLoadRequiredFields(t *testing.T) {
 	})
 }
 
+func TestConfigLoadInterpolateParams(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value any
+		want  bool
+	}{
+		{
+			name:  "true",
+			value: "true",
+			want:  true,
+		},
+		{
+			name:  "false",
+			value: "false",
+			want:  false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := requiredLoader()
+			l.Set("SQL_DATABASE_INTERPOLATE_PARAMS", tc.value)
+
+			dbConfig, err := LoadConfig(config.NewViperLoader(l))
+			require.NoError(t, err)
+			require.Equal(t, tc.want, dbConfig.InterpolateParams)
+		})
+	}
+
+	t.Run("wrong type", func(t *testing.T) {
+		l := requiredLoader()
+		l.Set("SQL_DATABASE_INTERPOLATE_PARAMS", "maybe")
+
+		_, err := LoadConfig(config.NewViperLoader(l))
+		require.ErrorContains(t, err, "SQL_DATABASE_INTERPOLATE_PARAMS:")
+	})
+}
+
 func TestConfigLoadRejectsEmptyValue(t *testing.T) {
 	l := requiredLoader()
 	l.Set("SQL_DATABASE_READ_TIMEOUT", "")

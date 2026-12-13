@@ -152,6 +152,7 @@ func TestBuildMySQLDSNTimeouts(t *testing.T) {
 		2*time.Second,
 		3*time.Second,
 		false,
+		false,
 	)
 	config, err := gomysql.ParseDSN(dsn)
 	require.NoError(t, err)
@@ -170,6 +171,7 @@ func TestBuildMySQLDSNOmitsNegativeTimeouts(t *testing.T) {
 		-time.Second,
 		-time.Second,
 		false,
+		false,
 	)
 	require.NotContains(t, dsn, "timeout=")
 	require.NotContains(t, dsn, "Timeout=")
@@ -179,6 +181,81 @@ func TestBuildMySQLDSNOmitsNegativeTimeouts(t *testing.T) {
 	require.Zero(t, config.Timeout, "the driver uses no dial timeout")
 	require.Zero(t, config.ReadTimeout, "the driver uses no read timeout")
 	require.Zero(t, config.WriteTimeout, "the driver uses no write timeout")
+}
+
+// TestBuildMySQLDSNInterpolateParams checks the conditions that make the
+// escape of the driver safe: utf8mb4 and no multiple statements. ParseDSN
+// returns an error for interpolateParams with a charset that is not safe.
+func TestBuildMySQLDSNInterpolateParams(t *testing.T) {
+	for _, interpolateParams := range []bool{false, true} {
+		t.Run(fmt.Sprintf("interpolate=%t", interpolateParams), func(t *testing.T) {
+			dsn := buildMySqlDSN(
+				"user",
+				"password",
+				"localhost:3306",
+				"test",
+				time.Second,
+				time.Second,
+				time.Second,
+				interpolateParams,
+				false,
+			)
+			require.Contains(t, dsn, "charset=utf8mb4")
+
+			config, err := gomysql.ParseDSN(dsn)
+			require.NoError(t, err)
+			require.Equal(t, interpolateParams, config.InterpolateParams)
+			require.False(t, config.MultiStatements)
+		})
+	}
+}
+
+// TestMySQL_OpenPassesInterpolateParams checks that the primary pool and each
+// replica pool get the setting. The open of the replica fails, so the test
+// needs no replica queries.
+func TestMySQL_OpenPassesInterpolateParams(t *testing.T) {
+	for _, interpolateParams := range []bool{false, true} {
+		t.Run(fmt.Sprintf("interpolate=%t", interpolateParams), func(t *testing.T) {
+			primary, primaryMock, err := sqlmock.New(sqlmock.MonitorPingsOption(true))
+			require.NoError(t, err)
+			t.Cleanup(func() {
+				_ = primary.Close()
+				require.NoError(t, primaryMock.ExpectationsWereMet())
+			})
+			primaryMock.
+				ExpectQuery("^SELECT VERSION\\(\\)$").
+				WillReturnRows(sqlmock.NewRows([]string{"version"}).AddRow("8.0.36"))
+			primaryMock.ExpectClose()
+
+			replicaErr := errors.New("replica unavailable")
+			var dsns []string
+			db := NewMySql(nil).(*mysql)
+			db.openPool = func(_ context.Context, _ string, dsn string, _ PoolConfig) (*stdsql.DB, error) {
+				dsns = append(dsns, dsn)
+				if len(dsns) == 1 {
+					return primary, nil
+				}
+				return nil, replicaErr
+			}
+
+			_, err = db.Open(
+				t.Context(),
+				Config{
+					ReplicaAddrs:      []string{"replica:3306"},
+					InterpolateParams: interpolateParams,
+				},
+			)
+			require.ErrorIs(t, err, replicaErr)
+			require.Len(t, dsns, 2)
+
+			for _, dsn := range dsns {
+				var parsedConfig *gomysql.Config
+				parsedConfig, err = gomysql.ParseDSN(dsn)
+				require.NoError(t, err)
+				require.Equal(t, interpolateParams, parsedConfig.InterpolateParams, dsn)
+			}
+		})
+	}
 }
 
 // TestMySQL_OpenWithoutReplicas verifies that an empty replica configuration
