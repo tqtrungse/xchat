@@ -100,6 +100,18 @@ ALB and of an NGINX upstream.
 - **WHEN** a use case deadline is not positive or is not less than the write timeout
 - **THEN** IAM does not start
 
+### Requirement: Database statement parameters
+IAM SHALL give each value of a request to MySQL only as a statement parameter,
+and never in the SQL text. When `SQL_DATABASE_INTERPOLATE_PARAMS` is true, the
+driver escapes the parameters into the SQL text, so that a statement needs one
+round trip. Each connection SHALL then use the charset utf8mb4 and SHALL NOT
+allow multiple statements. `SQL_DATABASE_INTERPOLATE_PARAMS` is false by
+default, and `cmd/.template.env` sets it to true.
+
+#### Scenario: Value with a quote
+- **WHEN** a value of a request contains `'` or `\`, with or without `SQL_DATABASE_INTERPOLATE_PARAMS`
+- **THEN** MySQL gets the value as data, and the statement does not change
+
 ### Requirement: Graceful shutdown
 On the first SIGINT or SIGTERM, IAM SHALL stop new requests and wait at most 30
 seconds for the active requests. A second signal SHALL close each connection at
