@@ -117,44 +117,71 @@ func TestServerRunRequiresCertificate(t *testing.T) {
 	require.ErrorContains(t, err, "serve 127.0.0.1:0")
 }
 
-func TestServerServesHTTPS(t *testing.T) {
+// TestServerServes checks both transports of serve: HTTPS with a certificate,
+// and HTTP without one for a load balancer that ends TLS.
+func TestServerServes(t *testing.T) {
 	certFile, keyFile := writeTestCertificate(t)
 
-	logger, rejections := newTestDeps(t)
-	server, err := buildServer(Config{
-		Addr:     "127.0.0.1:0",
-		CertFile: certFile,
-		KeyFile:  keyFile,
-	}, newMockAuth(t), logger, rejections)
-	require.NoError(t, err)
-
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-
-	serveResult := make(chan error, 1)
-	go func() {
-		serveResult <- server.httpServer.ServeTLS(listener, certFile, keyFile)
-	}()
-
-	client := &nethttp.Client{
-		Transport: &nethttp.Transport{
-			TLSClientConfig: &tls.Config{
-				// The test certificate is self-signed.
-				InsecureSkipVerify: true,
-			},
+	for _, tc := range []struct {
+		name     string
+		certFile string
+		keyFile  string
+		scheme   string
+	}{
+		{
+			name:     "HTTPS with a certificate",
+			certFile: certFile,
+			keyFile:  keyFile,
+			scheme:   "https",
 		},
+		{
+			name:   "HTTP without a certificate",
+			scheme: "http",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, rejections := newTestDeps(t)
+			server, err := buildServer(
+				Config{
+					Addr:     "127.0.0.1:0",
+					CertFile: tc.certFile,
+					KeyFile:  tc.keyFile,
+				},
+				newMockAuth(t),
+				logger,
+				rejections,
+			)
+			require.NoError(t, err)
+
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+
+			serveResult := make(chan error, 1)
+			go func() {
+				serveResult <- server.serve(listener)
+			}()
+
+			client := &nethttp.Client{
+				Transport: &nethttp.Transport{
+					TLSClientConfig: &tls.Config{
+						// The test certificate is self-signed.
+						InsecureSkipVerify: true,
+					},
+				},
+			}
+
+			response, err := client.Get(tc.scheme + "://" + listener.Addr().String() + "/healthz")
+			require.NoError(t, err)
+			require.Equal(t, nethttp.StatusNoContent, response.StatusCode)
+			require.NoError(t, response.Body.Close())
+
+			err = server.Shutdown(context.Background())
+			require.NoError(t, err)
+
+			// serve gives nil after Shutdown, as Run does.
+			require.NoError(t, <-serveResult)
+		})
 	}
-
-	response, err := client.Get("https://" + listener.Addr().String() + "/healthz")
-	require.NoError(t, err)
-	require.Equal(t, nethttp.StatusNoContent, response.StatusCode)
-	require.NoError(t, response.Body.Close())
-
-	err = server.Shutdown(context.Background())
-	require.NoError(t, err)
-
-	err = <-serveResult
-	require.ErrorIs(t, err, nethttp.ErrServerClosed)
 }
 
 func TestAuthenticate(t *testing.T) {
@@ -494,6 +521,64 @@ func TestServerDoesNotTrustProxyHeaders(t *testing.T) {
 	server.engine.ServeHTTP(recorder, request)
 
 	require.Equal(t, "192.0.2.10", recorder.Body.String())
+}
+
+func TestServerTrustsConfiguredProxies(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		remoteAddr     string
+		forwardedFor   string
+		wantClientIP   string
+		trustedProxies []string
+	}{
+		{
+			name:           "request through a trusted proxy",
+			remoteAddr:     "10.0.1.5:1234",
+			forwardedFor:   "203.0.113.7",
+			wantClientIP:   "203.0.113.7",
+			trustedProxies: []string{"10.0.0.0/16"},
+		},
+		{
+			// A load balancer appends the IP of its peer. The last address that
+			// is not a trusted proxy is the client.
+			name:           "header from the client before the proxy",
+			remoteAddr:     "10.0.1.5:1234",
+			forwardedFor:   "198.51.100.1, 203.0.113.7",
+			wantClientIP:   "203.0.113.7",
+			trustedProxies: []string{"10.0.0.0/16"},
+		},
+		{
+			name:           "peer that is not a trusted proxy",
+			remoteAddr:     "192.0.2.10:1234",
+			forwardedFor:   "203.0.113.7",
+			wantClientIP:   "192.0.2.10",
+			trustedProxies: []string{"10.0.0.0/16"},
+		},
+		{
+			name:           "single trusted address",
+			remoteAddr:     "10.0.1.5:1234",
+			forwardedFor:   "203.0.113.7",
+			wantClientIP:   "203.0.113.7",
+			trustedProxies: []string{"10.0.1.5"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := testServerConfig()
+			config.TrustedProxies = tc.trustedProxies
+			server := newTestServerWithConfig(t, config, newMockAuth(t))
+			server.PublicGroup().GET("/client-ip", func(c *gin.Context) {
+				c.String(nethttp.StatusOK, c.ClientIP())
+			})
+
+			request := httptest.NewRequest(nethttp.MethodGet, "/client-ip", nil)
+			request.RemoteAddr = tc.remoteAddr
+			request.Header.Set("X-Forwarded-For", tc.forwardedFor)
+			recorder := httptest.NewRecorder()
+			server.engine.ServeHTTP(recorder, request)
+
+			require.Equal(t, tc.wantClientIP, recorder.Body.String())
+		})
+	}
 }
 
 func TestPublicGroupHasNoAuthentication(t *testing.T) {
