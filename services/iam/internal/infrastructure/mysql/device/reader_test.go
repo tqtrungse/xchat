@@ -26,6 +26,13 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
+// testUserID is the UUIDv7 0193c8a0-6f2e-7a3b-9c4d-5e6f7a8b9c0d. The
+// database keeps its 16 bytes in a binary(16) column.
+var testUserID = user.ID{
+	0x01, 0x93, 0xc8, 0xa0, 0x6f, 0x2e, 0x7a, 0x3b,
+	0x9c, 0x4d, 0x5e, 0x6f, 0x7a, 0x8b, 0x9c, 0x0d,
+}
+
 func Test_DeviceReader_GetMeta(t *testing.T) {
 	t.Parallel()
 
@@ -75,7 +82,7 @@ func Test_DeviceReader_GetMeta(t *testing.T) {
 					).
 					WillReturnRows(
 						sqlmock.NewRows(columns).AddRow(
-							uint64(123),
+							testUserID[:],
 							user.StateActive,
 							device.StateLocked,
 							identityPub,
@@ -84,7 +91,7 @@ func Test_DeviceReader_GetMeta(t *testing.T) {
 			},
 			deviceID: device.ID(21),
 			expected: &issueticket.DeviceMeta{
-				UserID:      user.ID(123),
+				UserID:      testUserID,
 				UserState:   user.StateActive,
 				State:       device.StateLocked,
 				IdentityPub: identityPub,
@@ -217,7 +224,7 @@ func Test_DeviceReader_GetByIdentityPub(t *testing.T) {
 					WillReturnRows(
 						sqlmock.NewRows(columns).AddRow(
 							uint64(21),
-							uint64(123),
+							testUserID[:],
 							"iPhone 15 iOS 18",
 							device.StateLocked,
 							peerPub,
@@ -231,7 +238,7 @@ func Test_DeviceReader_GetByIdentityPub(t *testing.T) {
 			},
 			expected: &device.Info{
 				ID:          device.ID(21),
-				UserID:      user.ID(123),
+				UserID:      testUserID,
 				Name:        "iPhone 15 iOS 18",
 				State:       device.StateLocked,
 				PeerPub:     peerPub,

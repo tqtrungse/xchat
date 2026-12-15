@@ -24,6 +24,13 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+// testUserID is the UUIDv7 0193c8a0-6f2e-7a3b-9c4d-5e6f7a8b9c0d. The
+// database keeps its 16 bytes in a binary(16) column.
+var testUserID = user.ID{
+	0x01, 0x93, 0xc8, 0xa0, 0x6f, 0x2e, 0x7a, 0x3b,
+	0x9c, 0x4d, 0x5e, 0x6f, 0x7a, 0x8b, 0x9c, 0x0d,
+}
+
 func Test_UserReader_Get(t *testing.T) {
 	t.Parallel()
 	ctrl := gomock.NewController(t)
@@ -80,12 +87,12 @@ func Test_UserReader_Get(t *testing.T) {
 				f.sqlMock.
 					ExpectQuery(query).
 					WithArgs(
-						user.ID(11),
+						testUserID[:],
 						1,
 					).
 					WillReturnRows(
 						sqlmock.NewRows(columns).AddRow(
-							user.ID(11),
+							testUserID[:],
 							"sms|123456789",
 							"username",
 							passwordHash,
@@ -99,11 +106,11 @@ func Test_UserReader_Get(t *testing.T) {
 					)
 			},
 			args: Args{
-				userID:  user.ID(11),
+				userID:  testUserID,
 				locking: false,
 			},
 			expected: &user.Info{
-				ID:                 user.ID(11),
+				ID:                 testUserID,
 				ExternalID:         "sms|123456789",
 				Username:           "username",
 				PasswordHash:       passwordHash,
@@ -121,12 +128,12 @@ func Test_UserReader_Get(t *testing.T) {
 				f.sqlMock.
 					ExpectQuery(lockingQuery).
 					WithArgs(
-						user.ID(11),
+						testUserID[:],
 						1,
 					).
 					WillReturnRows(
 						sqlmock.NewRows(columns).AddRow(
-							user.ID(11),
+							testUserID[:],
 							"sms|123456789",
 							"username",
 							passwordHash,
@@ -140,11 +147,11 @@ func Test_UserReader_Get(t *testing.T) {
 					)
 			},
 			args: Args{
-				userID:  user.ID(11),
+				userID:  testUserID,
 				locking: true,
 			},
 			expected: &user.Info{
-				ID:                 user.ID(11),
+				ID:                 testUserID,
 				ExternalID:         "sms|123456789",
 				Username:           "username",
 				PasswordHash:       passwordHash,
@@ -162,13 +169,13 @@ func Test_UserReader_Get(t *testing.T) {
 				f.sqlMock.
 					ExpectQuery(query).
 					WithArgs(
-						user.ID(11),
+						testUserID[:],
 						1,
 					).
 					WillReturnRows(sqlmock.NewRows(columns))
 			},
 			args: Args{
-				userID:  user.ID(11),
+				userID:  testUserID,
 				locking: false,
 			},
 			expected: nil,
@@ -179,13 +186,13 @@ func Test_UserReader_Get(t *testing.T) {
 				f.sqlMock.
 					ExpectQuery(query).
 					WithArgs(
-						user.ID(11),
+						testUserID[:],
 						1,
 					).
 					WillReturnError(errors.New("expected error"))
 			},
 			args: Args{
-				userID:  user.ID(11),
+				userID:  testUserID,
 				locking: false,
 			},
 			expected: nil,
@@ -266,11 +273,11 @@ func Test_UserReader_CountDevices(t *testing.T) {
 			prepare: func(f *fields) {
 				f.sqlMock.
 					ExpectQuery(countQuery).
-					WithArgs(user.ID(11)).
+					WithArgs(testUserID[:]).
 					WillReturnRows(sqlmock.NewRows(countColumns).AddRow(int64(3)))
 			},
 			args: Args{
-				userID: user.ID(11),
+				userID: testUserID,
 			},
 			expected: uint8(3),
 			wantErr:  false,
@@ -279,11 +286,11 @@ func Test_UserReader_CountDevices(t *testing.T) {
 			prepare: func(f *fields) {
 				f.sqlMock.
 					ExpectQuery(countQuery).
-					WithArgs(user.ID(11)).
+					WithArgs(testUserID[:]).
 					WillReturnRows(sqlmock.NewRows(countColumns).AddRow(int64(256)))
 			},
 			args: Args{
-				userID: user.ID(11),
+				userID: testUserID,
 			},
 			expected: uint8(255),
 			wantErr:  false,
@@ -292,11 +299,11 @@ func Test_UserReader_CountDevices(t *testing.T) {
 			prepare: func(f *fields) {
 				f.sqlMock.
 					ExpectQuery(countQuery).
-					WithArgs(user.ID(11)).
+					WithArgs(testUserID[:]).
 					WillReturnError(errors.New("expected error"))
 			},
 			args: Args{
-				userID: user.ID(11),
+				userID: testUserID,
 			},
 			expected: uint8(0),
 			wantErr:  true,

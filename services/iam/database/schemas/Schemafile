@@ -1,2 +1,3 @@
 require_relative 'users.schema'
 require_relative 'devices.schema'
+require_relative 'binary_columns.schema'

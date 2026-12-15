@@ -2,7 +2,7 @@ create_table   :users,
     options:   'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4',
     collation: 'utf8mb4_general_ci',
     force:     :cascade,
-    id:        { type: :bigint, unsigned: true, default: nil } do |t| # default: nil gives no AUTO_INCREMENT
+    id:        { type: :binary, limit: 16 } do |t| # UUIDv7. binary_columns.schema makes it BINARY(16)
 
     t.string  :external_id,   limit: 255,     null: false
     # user.IsValidUsername allows only [a-z0-9._-]{3,64}. ascii_bin compares

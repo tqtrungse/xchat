@@ -33,10 +33,25 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-const (
-	testUserID   = user.ID(42)
-	testDeviceID = device.ID(21)
+const testDeviceID = device.ID(21)
+
+var (
+	// testUserID is the user of the device in the tests.
+	testUserID = mustParseUserID("0193c8a0-6f2e-7a3b-9c4d-5e6f7a8b9c0d")
+
+	// otherUserID is the ID of a user that is not testUserID.
+	otherUserID = mustParseUserID("0193c8a0-6f2e-7a3b-9c4d-5e6f7a8b9c0e")
 )
+
+// mustParseUserID parses the canonical text form of a UUIDv7. It panics if the
+// text is not valid, because the text is a constant of the test.
+func mustParseUserID(text string) user.ID {
+	userID, err := user.ParseID(text)
+	if err != nil {
+		panic(err)
+	}
+	return userID
+}
 
 func validHub() hub.Descriptor {
 	return hub.Descriptor{
@@ -161,7 +176,7 @@ func TestIssueRejectsDevice(t *testing.T) {
 		{
 			name: "device of another user",
 			deviceMeta: &issueticket.DeviceMeta{
-				UserID:      testUserID + 1,
+				UserID:      otherUserID,
 				UserState:   user.StateActive,
 				State:       device.StateActive,
 				IdentityPub: identityPub,

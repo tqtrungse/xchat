@@ -14,6 +14,7 @@ import (
 
 	"xchat/services/iam/internal/adapter/http/claims"
 	"xchat/services/iam/internal/adapter/http/rejection"
+	"xchat/services/iam/internal/domain/user"
 
 	"xchat/pkg/httpx"
 	"xchat/pkg/log"
@@ -35,12 +36,12 @@ import (
 func requireAuthenticatedUser(
 	c *gin.Context,
 	rejections *reject.Stats[rejection.Reason],
-) (uint64, string, bool) {
+) (user.ID, string, bool) {
 	userID, userExternalID, authenticated := claims.AuthenticatedUserID(c)
 	if !authenticated {
 		rejections.Record(rejection.AuthToken, httpx.ErrAuthVerify)
 		httpx.RespondInvalidToken(c)
-		return 0, "", false
+		return user.ID{}, "", false
 	}
 	return userID, userExternalID, true
 }
@@ -158,7 +159,7 @@ func respondUsecaseFailure(
 	logger *log.Logger,
 	rejections *reject.Stats[rejection.Reason],
 	message string,
-	userID uint64,
+	userID user.ID,
 	err error,
 	failure usecaseFailure,
 ) {
@@ -169,7 +170,7 @@ func respondUsecaseFailure(
 	case failure.unexpected:
 		logger.Error(
 			message,
-			zap.Uint64("user_id", userID),
+			zap.String("user_id", userID.String()),
 			zap.Error(err),
 		)
 	}

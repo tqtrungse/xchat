@@ -210,7 +210,7 @@ func (f *issueDeviceTicketFixture) expectIssueTicket(resp *issueticket.Response,
 	f.usecase.EXPECT().
 		IssueTicket(
 			gomock.Not(gomock.Nil()),
-			user.ID(42),
+			testUserID,
 			issueticket.Request{DeviceID: "1234"},
 		).
 		Return(resp, err)
@@ -251,7 +251,7 @@ func (f *issueDeviceTicketFixture) requireRejections(t *testing.T, want map[reje
 func TestIssueDeviceTicketSuccess(t *testing.T) {
 	resp := newTestTicketResponse()
 	ticketBytes := resp.Ticket
-	f := newIssueDeviceTicketFixture(t, testToken("42"))
+	f := newIssueDeviceTicketFixture(t, testToken(testUserIDText))
 	f.expectIssueTicket(resp, nil)
 
 	recorder := f.post(validIssueDeviceTicketBody)
@@ -291,7 +291,7 @@ func TestIssueDeviceTicketAcceptsBodyAtLimit(t *testing.T) {
 		strings.Repeat(" ", maxIssueDeviceTicketBodyBytes-len(validIssueDeviceTicketBody))
 	require.Len(t, body, maxIssueDeviceTicketBodyBytes)
 
-	f := newIssueDeviceTicketFixture(t, testToken("42"))
+	f := newIssueDeviceTicketFixture(t, testToken(testUserIDText))
 	f.expectIssueTicket(newTestTicketResponse(), nil)
 
 	recorder := f.post(body)
@@ -335,7 +335,7 @@ func TestIssueDeviceTicketRejectsRequest(t *testing.T) {
 			// it. The ticket handler does not use the subject, but each handler
 			// shares requireAuthenticatedUser.
 			name:       "empty subject",
-			claims:     testTokenWithSubject("42", ""),
+			claims:     testTokenWithSubject(testUserIDText, ""),
 			body:       validIssueDeviceTicketBody,
 			wantStatus: nethttp.StatusUnauthorized,
 			wantJSON:   `{"error":"invalid_token","error_description":"failed to verify token"}`,
@@ -344,8 +344,8 @@ func TestIssueDeviceTicketRejectsRequest(t *testing.T) {
 			},
 		},
 		{
-			name:       "user id is zero",
-			claims:     testToken("0"),
+			name:       "user id is the nil UUID",
+			claims:     testToken("00000000-0000-0000-0000-000000000000"),
 			body:       validIssueDeviceTicketBody,
 			wantStatus: nethttp.StatusUnauthorized,
 			wantJSON:   `{"error":"invalid_token","error_description":"failed to verify token"}`,
@@ -355,7 +355,7 @@ func TestIssueDeviceTicketRejectsRequest(t *testing.T) {
 		},
 		{
 			name:       "malformed json",
-			claims:     testToken("42"),
+			claims:     testToken(testUserIDText),
 			body:       `{"device_id":`,
 			wantStatus: nethttp.StatusBadRequest,
 			wantJSON:   `{"error":"invalid_request_body","error_description":"invalid request body"}`,
@@ -365,7 +365,7 @@ func TestIssueDeviceTicketRejectsRequest(t *testing.T) {
 		},
 		{
 			name:       "body is too large",
-			claims:     testToken("42"),
+			claims:     testToken(testUserIDText),
 			body:       `{"device_id":"` + strings.Repeat("1", maxIssueDeviceTicketBodyBytes) + `"}`,
 			wantStatus: nethttp.StatusRequestEntityTooLarge,
 			wantJSON:   `{"error":"request_too_large","error_description":"request body is too large"}`,
@@ -377,7 +377,7 @@ func TestIssueDeviceTicketRejectsRequest(t *testing.T) {
 			// The smallest body that is too large. The trailing spaces are valid
 			// JSON white space, so only the size rejects the body.
 			name:   "body is one byte over the limit",
-			claims: testToken("42"),
+			claims: testToken(testUserIDText),
 			body: validIssueDeviceTicketBody +
 				strings.Repeat(" ", maxIssueDeviceTicketBodyBytes+1-len(validIssueDeviceTicketBody)),
 			wantStatus: nethttp.StatusRequestEntityTooLarge,
@@ -446,7 +446,7 @@ func TestIssueDeviceTicketUsecaseErrors(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			f := newIssueDeviceTicketFixture(t, testToken("42"))
+			f := newIssueDeviceTicketFixture(t, testToken(testUserIDText))
 			f.expectIssueTicket(nil, test.err)
 
 			recorder := f.post(validIssueDeviceTicketBody)
@@ -480,11 +480,11 @@ func TestIssueDeviceTicketUsecaseDeadline(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			f := newIssueDeviceTicketFixtureWithTimeout(t, test.timeout, testToken("42"))
+			f := newIssueDeviceTicketFixtureWithTimeout(t, test.timeout, testToken(testUserIDText))
 
 			var usecaseCtx context.Context
 			f.usecase.EXPECT().
-				IssueTicket(gomock.Any(), user.ID(42), issueticket.Request{DeviceID: "1234"}).
+				IssueTicket(gomock.Any(), testUserID, issueticket.Request{DeviceID: "1234"}).
 				DoAndReturn(func(ctx context.Context, _ user.ID, _ issueticket.Request) (*issueticket.Response, error) {
 					usecaseCtx = ctx
 					deadline, hasDeadline := ctx.Deadline()
@@ -518,7 +518,7 @@ func TestIssueDeviceTicketRateLimited(t *testing.T) {
 		Burst:      1,
 		MaxEntries: 10,
 	})
-	f := newIssueDeviceTicketFixtureWithRateLimiter(t, testUsecaseTimeout, limiter, testToken("42"))
+	f := newIssueDeviceTicketFixtureWithRateLimiter(t, testUsecaseTimeout, limiter, testToken(testUserIDText))
 	f.expectIssueTicket(newTestTicketResponse(), nil)
 
 	first := f.post(validIssueDeviceTicketBody)
@@ -555,7 +555,7 @@ func TestIssueDeviceTicketRateLimiterOverloaded(t *testing.T) {
 		c.Next()
 	}
 	f := newIssueDeviceTicketFixtureWithRateLimiter(
-		t, testUsecaseTimeout, limiter, testToken("42"), overrideUser,
+		t, testUsecaseTimeout, limiter, testToken(testUserIDText), overrideUser,
 	)
 	f.expectIssueTicket(newTestTicketResponse(), nil)
 
@@ -563,7 +563,7 @@ func TestIssueDeviceTicketRateLimiterOverloaded(t *testing.T) {
 	require.Equal(t, nethttp.StatusOK, first.Code)
 
 	request := httptest.NewRequest(nethttp.MethodPost, "/api/device/ticket", strings.NewReader(validIssueDeviceTicketBody))
-	request.Header.Set("X-Test-User-ID", "99")
+	request.Header.Set("X-Test-User-ID", "0193c8a0-6f2e-7a3b-9c4d-5e6f7a8b9c0e")
 	recorder := httptest.NewRecorder()
 	f.engine.ServeHTTP(recorder, request)
 
@@ -580,7 +580,7 @@ func TestIssueDeviceTicketRateLimiterOverloaded(t *testing.T) {
 }
 
 func TestIssueDeviceTicketNilResponse(t *testing.T) {
-	f := newIssueDeviceTicketFixture(t, testToken("42"))
+	f := newIssueDeviceTicketFixture(t, testToken(testUserIDText))
 	f.expectIssueTicket(nil, nil)
 
 	recorder := f.post(validIssueDeviceTicketBody)
@@ -620,7 +620,7 @@ func TestIssueDeviceTicketResponseWriteFailure(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			resp := newTestTicketResponse()
 			ticketBytes := resp.Ticket
-			f := newIssueDeviceTicketFixture(t, testToken("42"), failWrites(test.err))
+			f := newIssueDeviceTicketFixture(t, testToken(testUserIDText), failWrites(test.err))
 			f.expectIssueTicket(resp, nil)
 
 			f.post(validIssueDeviceTicketBody)
@@ -629,7 +629,7 @@ func TestIssueDeviceTicketResponseWriteFailure(t *testing.T) {
 			logged := f.log(t)
 			if test.wantLog != "" {
 				require.Contains(t, logged, test.wantLog)
-				require.Contains(t, logged, `"user_id":42`)
+				require.Contains(t, logged, `"user_id":"`+testUserIDText+`"`)
 			}
 			require.NotContains(t, logged, test.wantNoLog)
 

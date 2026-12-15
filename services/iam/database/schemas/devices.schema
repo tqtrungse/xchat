@@ -4,7 +4,7 @@ create_table   :devices,
     force:     :cascade,
     id:        { type: :bigint, unsigned: true, default: nil } do |t| # default: nil gives no AUTO_INCREMENT
 
-    t.bigint  :user_id,       unsigned: true, null: false
+    t.binary  :user_id,       limit: 16,      null: false             # UUIDv7 of users.id. binary_columns.schema makes it BINARY(16)
     t.string  :name,          limit: 128,     null: false             # Device type + OS name
     t.integer :state,         limit: 2,       null: false, default: 1 # smallint. 1: active, 2: locked
     t.binary  :peer_pub,      limit: 32,      null: false             # x25519

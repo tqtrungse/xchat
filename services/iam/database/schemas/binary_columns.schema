@@ -1,0 +1,43 @@
+# Ridgepole writes `t.binary limit: 16` as VARBINARY(16). The export of
+# ridgepole shows BINARY(16) and VARBINARY(16) as the same definition. Thus a
+# BINARY(16) column in the DSL gives an ALTER at each apply, and a primary key
+# gives an ALTER that fails.
+#
+# The tables declare these columns as `t.binary limit: 16`. The statements
+# below change them to BINARY(16) one time. The conditions are false after the
+# change, so a second apply does nothing.
+#
+# devices.fk_devices_users refers to users.id. MySQL does not change the type
+# of a column in a foreign key while foreign_key_checks is 1.
+binary_columns = [
+  %w[users id],
+  %w[devices user_id],
+]
+
+column_type = lambda do |connection, table, column|
+  connection.select_value(<<~SQL)
+    SELECT column_type
+    FROM information_schema.columns
+    WHERE table_schema = DATABASE()
+      AND table_name = #{connection.quote(table)}
+      AND column_name = #{connection.quote(column)}
+  SQL
+end
+
+convert_binary_columns = false
+
+execute('SET foreign_key_checks = 0') do |connection|
+  convert_binary_columns = binary_columns.any? do |table, column|
+    column_type.call(connection, table, column) != 'binary(16)'
+  end
+end
+
+binary_columns.each do |table, column|
+  execute("ALTER TABLE `#{table}` MODIFY `#{column}` BINARY(16) NOT NULL") do |connection|
+    column_type.call(connection, table, column) != 'binary(16)'
+  end
+end
+
+execute('SET foreign_key_checks = 1') do
+  convert_binary_columns
+end

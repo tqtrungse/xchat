@@ -46,6 +46,23 @@ func newPermissiveRateLimiter() *ratelimit.Limiter[user.ID] {
 	})
 }
 
+// testUserIDText is the ext.user_id claim of the tokens in the tests. It is a
+// canonical UUIDv7.
+const testUserIDText = "0193c8a0-6f2e-7a3b-9c4d-5e6f7a8b9c0d"
+
+// testUserID is the user ID that the handlers parse from testUserIDText.
+var testUserID = mustParseUserID(testUserIDText)
+
+// mustParseUserID parses the canonical text form of a UUIDv7. It panics if the
+// text is not valid, because the text is a constant of the test.
+func mustParseUserID(text string) user.ID {
+	userID, err := user.ParseID(text)
+	if err != nil {
+		panic(err)
+	}
+	return userID
+}
+
 // testSubject is the "sub" claim of testToken. The register handler gives it
 // to the use case as the external ID of the user.
 const testSubject = "auth0|external-42"

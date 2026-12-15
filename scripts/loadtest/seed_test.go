@@ -14,7 +14,10 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
+	"math"
 	"strconv"
 	"strings"
 	"testing"
@@ -58,15 +61,16 @@ func TestSignTokenHasTheClaimsOfIAM(t *testing.T) {
 		t.Fatalf("header %v must have alg RS256 and kid %s", header, issuerKeyID)
 	}
 
-	// IAM reads phone_hash as standard base64 and user_id as a decimal string.
+	// IAM reads phone_hash as standard base64 and user_id as the canonical text
+	// form of a UUIDv7.
 	var claims map[string]any
 	decodeSegment(t, parts[1], &claims)
 	extension, isObject := claims["ext"].(map[string]any)
 	if !isObject {
 		t.Fatalf("claims %v have no ext object", claims)
 	}
-	if extension["user_id"] != strconv.FormatUint(user.userID, 10) {
-		t.Fatalf("ext.user_id is %v, want %d", extension["user_id"], user.userID)
+	if extension["user_id"] != formatUUID(user.userID) {
+		t.Fatalf("ext.user_id is %v, want %s", extension["user_id"], formatUUID(user.userID))
 	}
 	if extension["phone_hash"] != base64.StdEncoding.EncodeToString(user.phoneHash) {
 		t.Fatalf("ext.phone_hash is %v", extension["phone_hash"])
@@ -85,6 +89,7 @@ func TestSeedUsersAreUnique(t *testing.T) {
 	for idx := range userCount {
 		user := newSeedUser(idx)
 		for _, value := range []string{
+			"user:" + string(user.userID[:]),
 			"phone:" + string(user.phoneHash),
 			"peer:" + string(user.peerPub),
 			"identity:" + string(user.identityPub),
@@ -98,6 +103,38 @@ func TestSeedUsersAreUnique(t *testing.T) {
 		if len(user.phoneHash) != 16 || len(user.peerPub) != 32 || len(user.identityPub) != 32 {
 			t.Fatalf("user %d has a wrong key length", idx)
 		}
+	}
+}
+
+func TestSeedUserIDIsUUIDv7(t *testing.T) {
+	for _, idx := range []int{
+		0,
+		1,
+		math.MaxUint32,
+	} {
+		userID := seedUserID(idx)
+		if version := userID[6] >> 4; version != 7 {
+			t.Fatalf("user %d: version is %d, want 7", idx, version)
+		}
+		if variant := userID[8] >> 6; variant != 0b10 {
+			t.Fatalf("user %d: variant is %b, want 10", idx, variant)
+		}
+		if millis := uint64(binary.BigEndian.Uint16(userID[:2]))<<32 | uint64(binary.BigEndian.Uint32(userID[2:6])); millis != seedUserIDMillis {
+			t.Fatalf("user %d: timestamp is %d, want %d", idx, millis, seedUserIDMillis)
+		}
+		if seedUserID(idx) != userID {
+			t.Fatalf("user %d: two calls give different IDs", idx)
+		}
+	}
+}
+
+func TestFormatUUID(t *testing.T) {
+	uuid := [16]byte{
+		0x01, 0x93, 0xc8, 0xa0, 0x6f, 0x2e, 0x7a, 0x3b,
+		0x9c, 0x4d, 0x5e, 0x6f, 0x7a, 0x8b, 0x9c, 0x0d,
+	}
+	if got := formatUUID(uuid); got != "0193c8a0-6f2e-7a3b-9c4d-5e6f7a8b9c0d" {
+		t.Fatalf("formatUUID gives %s", got)
 	}
 }
 
@@ -141,9 +178,13 @@ func TestWriteSeedSQLWritesEachRow(t *testing.T) {
 		t.Fatal("the users must exist before the devices, because of the foreign key")
 	}
 	last := users[len(users)-1]
-	wantRow := "(" + strconv.FormatUint(last.deviceID, 10) + "," + strconv.FormatUint(last.userID, 10) + ",'loadtest',1,X'"
+	wantRow := "(" + strconv.FormatUint(last.deviceID, 10) + ",X'" + hex.EncodeToString(last.userID[:]) + "','loadtest',1,X'"
 	if !strings.Contains(sql, wantRow) {
 		t.Fatalf("the script has no row for the last device: %s", wantRow)
+	}
+	wantUserRow := "(X'" + hex.EncodeToString(last.userID[:]) + "','" + last.externalID + "'"
+	if !strings.Contains(sql, wantUserRow) {
+		t.Fatalf("the script has no row for the last user: %s", wantUserRow)
 	}
 }
 

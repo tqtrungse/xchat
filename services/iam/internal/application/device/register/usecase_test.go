@@ -53,16 +53,16 @@ func TestDeviceRegisterValidate(t *testing.T) {
 	}{
 		{
 			name:   "valid",
-			userID: 1,
+			userID: testUserID,
 		},
 		{
 			name:    "empty user ID",
-			userID:  0,
+			userID:  user.ID{},
 			wantErr: ErrRequestInvalid,
 		},
 		{
 			name:   "empty username",
-			userID: 1,
+			userID: testUserID,
 			prepare: func(req *Request) {
 				req.Username = ""
 			},
@@ -72,7 +72,7 @@ func TestDeviceRegisterValidate(t *testing.T) {
 			// user.IsValidUsername has the full list of cases. This case checks
 			// that verifyInput calls it.
 			name:   "upper case username",
-			userID: 1,
+			userID: testUserID,
 			prepare: func(req *Request) {
 				req.Username = "Username"
 			},
@@ -80,7 +80,7 @@ func TestDeviceRegisterValidate(t *testing.T) {
 		},
 		{
 			name:   "empty password",
-			userID: 1,
+			userID: testUserID,
 			prepare: func(req *Request) {
 				req.Password = nil
 			},
@@ -88,7 +88,7 @@ func TestDeviceRegisterValidate(t *testing.T) {
 		},
 		{
 			name:   "short password",
-			userID: 1,
+			userID: testUserID,
 			prepare: func(req *Request) {
 				req.Password = bytes.Repeat([]byte{'p'}, credentialSize-1)
 			},
@@ -96,7 +96,7 @@ func TestDeviceRegisterValidate(t *testing.T) {
 		},
 		{
 			name:   "long password",
-			userID: 1,
+			userID: testUserID,
 			prepare: func(req *Request) {
 				req.Password = bytes.Repeat([]byte{'p'}, credentialSize+1)
 			},
@@ -106,19 +106,19 @@ func TestDeviceRegisterValidate(t *testing.T) {
 			// user.IsValidPhoneHash has the length limits. An empty value is
 			// never valid, so this case checks that verifyInput calls it.
 			name:      "empty phone hash",
-			userID:    1,
+			userID:    testUserID,
 			phoneHash: []byte{},
 			wantErr:   ErrRequestInvalid,
 		},
 		{
 			name:      "short phone hash",
-			userID:    1,
+			userID:    testUserID,
 			phoneHash: bytes.Repeat([]byte{'h'}, testPhoneHashLength-1),
 			wantErr:   ErrRequestInvalid,
 		},
 		{
 			name:      "long phone hash",
-			userID:    1,
+			userID:    testUserID,
 			phoneHash: bytes.Repeat([]byte{'h'}, testPhoneHashLength+1),
 			wantErr:   ErrRequestInvalid,
 		},
@@ -126,7 +126,7 @@ func TestDeviceRegisterValidate(t *testing.T) {
 			// device.IsValidName has the length limits. An empty value is never
 			// valid, so this case checks that verifyInput calls it.
 			name:   "empty device name",
-			userID: 1,
+			userID: testUserID,
 			prepare: func(req *Request) {
 				req.DeviceName = ""
 			},
@@ -134,7 +134,7 @@ func TestDeviceRegisterValidate(t *testing.T) {
 		},
 		{
 			name:   "invalid identity public key",
-			userID: 1,
+			userID: testUserID,
 			prepare: func(req *Request) {
 				req.DeviceIdentityPub = nil
 			},
@@ -143,7 +143,7 @@ func TestDeviceRegisterValidate(t *testing.T) {
 		},
 		{
 			name:       "invalid peer public key",
-			userID:     1,
+			userID:     testUserID,
 			deriverErr: peerErr,
 			wantErr:    ErrRequestInvalid,
 			wantCause:  peerErr,
@@ -287,11 +287,29 @@ func validPhoneHash() []byte {
 	return bytes.Repeat([]byte{'h'}, testPhoneHashLength)
 }
 
-// testIdentity gives the identity of the token in the tests: user 1,
+var (
+	// testUserID is the user ID of testIdentity.
+	testUserID = mustParseUserID("0193c8a0-6f2e-7a3b-9c4d-5e6f7a8b9c0d")
+
+	// otherUserID is the ID of a user that is not testUserID.
+	otherUserID = mustParseUserID("0193c8a0-6f2e-7a3b-9c4d-5e6f7a8b9c0e")
+)
+
+// mustParseUserID parses the canonical text form of a UUIDv7. It panics if the
+// text is not valid, because the text is a constant of the test.
+func mustParseUserID(text string) user.ID {
+	userID, err := user.ParseID(text)
+	if err != nil {
+		panic(err)
+	}
+	return userID
+}
+
+// testIdentity gives the identity of the token in the tests: testUserID,
 // testExternalID, and validPhoneHash.
 func testIdentity() *Identity {
 	return &Identity{
-		UserID:     1,
+		UserID:     testUserID,
 		ExternalID: testExternalID,
 		PhoneHash:  validPhoneHash(),
 	}
@@ -302,7 +320,7 @@ func testIdentity() *Identity {
 // the credential check of Register passes for this user.
 func activeStoredUser(req *Request) *user.Info {
 	return &user.Info{
-		ID:                 1,
+		ID:                 testUserID,
 		Username:           req.Username,
 		PasswordKeyVersion: 2,
 		PhoneHash:          validPhoneHash(),
@@ -434,10 +452,10 @@ func TestDeviceRegisterCreateUser(t *testing.T) {
 	req := validRegisterRequest(nil)
 
 	identity := testIdentity()
-	identity.UserID = 7
+	identity.UserID = otherUserID
 	require.NoError(t, f.register.createUser(t.Context(), identity, req, []byte("hash"), 2))
 	require.Len(t, f.users, 1)
-	require.Equal(t, user.ID(7), f.users[0].ID)
+	require.Equal(t, otherUserID, f.users[0].ID)
 	require.Equal(t, testExternalID, f.users[0].ExternalID)
 	require.Equal(t, []byte("hash"), f.users[0].PasswordHash)
 	require.Equal(t, uint8(2), f.users[0].PasswordKeyVersion)
@@ -632,7 +650,7 @@ func TestDeviceRegisterRegisterLocksExistingUser(t *testing.T) {
 		{
 			name: "locking read finds a locked user",
 			locked: &user.Info{
-				ID:                 1,
+				ID:                 testUserID,
 				Username:           req.Username,
 				PasswordKeyVersion: 2,
 				PhoneHash:          validPhoneHash(),
@@ -723,14 +741,14 @@ func TestDeviceRegisterRegisterExistingDevice(t *testing.T) {
 	storedDevice := func(state device.State) *device.Info {
 		return &device.Info{
 			ID:          device.ID(99),
-			UserID:      user.ID(1),
+			UserID:      testUserID,
 			State:       state,
 			IdentityPub: req.DeviceIdentityPub,
 			PeerPub:     req.DevicePeerPub,
 		}
 	}
 	otherUserDevice := storedDevice(device.StateActive)
-	otherUserDevice.UserID = user.ID(2)
+	otherUserDevice.UserID = otherUserID
 	otherPeerDevice := storedDevice(device.StateActive)
 	otherPeerDevice.PeerPub = otherPeerPub
 
@@ -862,7 +880,7 @@ func TestDeviceRegisterRegisterNewUser(t *testing.T) {
 			}
 			require.NoError(t, regErr)
 			require.Len(t, f.users, 1)
-			require.Equal(t, user.ID(1), f.users[0].ID)
+			require.Equal(t, testUserID, f.users[0].ID)
 			require.Equal(t, testExternalID, f.users[0].ExternalID)
 			require.Len(t, f.devices, 1)
 			require.Equal(t, device.ID(42).String(), resp.DeviceID)

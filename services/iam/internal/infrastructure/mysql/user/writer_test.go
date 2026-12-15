@@ -58,7 +58,7 @@ func Test_UserWriter_Create(t *testing.T) {
 				f.sqlMock.
 					ExpectExec(query).
 					WithArgs(
-						user.ID(11),
+						testUserID[:],
 						"sms|123456789",
 						"username",
 						passwordHash,
@@ -70,7 +70,7 @@ func Test_UserWriter_Create(t *testing.T) {
 					WillReturnResult(sqlmock.NewResult(123, 1))
 			},
 			args: user.Info{
-				ID:                 user.ID(11),
+				ID:                 testUserID,
 				Username:           "username",
 				ExternalID:         "sms|123456789",
 				PasswordHash:       passwordHash,
@@ -86,7 +86,7 @@ func Test_UserWriter_Create(t *testing.T) {
 				f.sqlMock.
 					ExpectExec(query).
 					WithArgs(
-						user.ID(11),
+						testUserID[:],
 						"sms|123456789",
 						"username",
 						passwordHash,
@@ -98,7 +98,7 @@ func Test_UserWriter_Create(t *testing.T) {
 					WillReturnError(errors.New("expected error"))
 			},
 			args: user.Info{
-				ID:                 user.ID(11),
+				ID:                 testUserID,
 				ExternalID:         "sms|123456789",
 				Username:           "username",
 				PasswordHash:       passwordHash,
@@ -113,7 +113,7 @@ func Test_UserWriter_Create(t *testing.T) {
 				f.sqlMock.
 					ExpectExec(query).
 					WithArgs(
-						user.ID(11),
+						testUserID[:],
 						"sms|123456789",
 						"username",
 						passwordHash,
@@ -125,7 +125,7 @@ func Test_UserWriter_Create(t *testing.T) {
 					WillReturnError(&sql.DuplicateKeyError{Key: "PRIMARY"})
 			},
 			args: user.Info{
-				ID:                 user.ID(11),
+				ID:                 testUserID,
 				ExternalID:         "sms|123456789",
 				Username:           "username",
 				PasswordHash:       passwordHash,
@@ -141,7 +141,7 @@ func Test_UserWriter_Create(t *testing.T) {
 				f.sqlMock.
 					ExpectExec(query).
 					WithArgs(
-						user.ID(11),
+						testUserID[:],
 						"sms|123456789",
 						"username",
 						passwordHash,
@@ -153,7 +153,7 @@ func Test_UserWriter_Create(t *testing.T) {
 					WillReturnError(&sql.DuplicateKeyError{Key: "unique_index_users_on_username"})
 			},
 			args: user.Info{
-				ID:                 user.ID(11),
+				ID:                 testUserID,
 				ExternalID:         "sms|123456789",
 				Username:           "username",
 				PasswordHash:       passwordHash,
@@ -169,7 +169,7 @@ func Test_UserWriter_Create(t *testing.T) {
 				f.sqlMock.
 					ExpectExec(query).
 					WithArgs(
-						user.ID(11),
+						testUserID[:],
 						"sms|123456789",
 						"username",
 						passwordHash,
@@ -181,7 +181,7 @@ func Test_UserWriter_Create(t *testing.T) {
 					WillReturnError(&sql.DuplicateKeyError{Key: "unique_index_users_on_phone_hash"})
 			},
 			args: user.Info{
-				ID:                 user.ID(11),
+				ID:                 testUserID,
 				ExternalID:         "sms|123456789",
 				Username:           "username",
 				PasswordHash:       passwordHash,
@@ -197,7 +197,7 @@ func Test_UserWriter_Create(t *testing.T) {
 				f.sqlMock.
 					ExpectExec(query).
 					WithArgs(
-						user.ID(11),
+						testUserID[:],
 						"sms|123456789",
 						"username",
 						passwordHash,
@@ -209,7 +209,7 @@ func Test_UserWriter_Create(t *testing.T) {
 					WillReturnError(&sql.DuplicateKeyError{Key: "unique_index_users_on_other"})
 			},
 			args: user.Info{
-				ID:                 user.ID(11),
+				ID:                 testUserID,
 				ExternalID:         "sms|123456789",
 				Username:           "username",
 				PasswordHash:       passwordHash,

@@ -127,7 +127,7 @@ func (u *Usecase) verifyInput(
 	}
 	// The client sends the Argon2id credential, not the password. Thus, a
 	// credential of a different length does not come from a valid client.
-	if identity.UserID == 0 ||
+	if identity.UserID.IsZero() ||
 		len(req.Password) != credentialSize ||
 		!user.IsValidUsername(req.Username) ||
 		!user.IsValidPhoneHash(identity.PhoneHash) ||

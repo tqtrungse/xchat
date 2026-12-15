@@ -106,7 +106,7 @@ func (h *IssueDeviceTicketHandler) handle(c *gin.Context) {
 		return
 	}
 
-	if !h.allowTicketRequest(c, user.ID(userID)) {
+	if !h.allowTicketRequest(c, userID) {
 		return
 	}
 
@@ -118,7 +118,7 @@ func (h *IssueDeviceTicketHandler) handle(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context(), h.timeout)
 	defer cancel()
 
-	resp, err := h.usecase.IssueTicket(ctx, user.ID(userID), req)
+	resp, err := h.usecase.IssueTicket(ctx, userID, req)
 	if err != nil {
 		respondUsecaseFailure(
 			c,
@@ -135,7 +135,7 @@ func (h *IssueDeviceTicketHandler) handle(c *gin.Context) {
 		// The use case must return a response when it returns no error.
 		h.logger.Error(
 			"issue device ticket returned no response",
-			zap.Uint64("user_id", userID),
+			zap.String("user_id", userID.String()),
 		)
 		httpx.RespondError(c, http.StatusInternalServerError, "internal_error", httpx.ErrInternal.Error())
 		return
@@ -156,7 +156,7 @@ func (h *IssueDeviceTicketHandler) handle(c *gin.Context) {
 		// client.
 		h.logger.Error(
 			"failed to respond to issue device ticket",
-			zap.Uint64("user_id", userID),
+			zap.String("user_id", userID.String()),
 			zap.Error(err),
 		)
 	}

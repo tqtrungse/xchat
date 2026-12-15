@@ -81,7 +81,7 @@ paths have the same shape.
 The first read stays outside the transaction and takes no lock. It selects the
 path. Alternative: start the transaction with `SELECT ... FOR UPDATE` for each
 request. For a user ID without a row, InnoDB in REPEATABLE READ then takes a gap
-lock. Snowflake IDs increase, so each new user falls in the same gap at the end of
+lock. UUIDv7 user IDs increase, so each new user falls in the same gap at the end of
 the primary key. Two first registrations at the same time then hold the same gap,
 each insert waits for the gap lock of the other, and InnoDB ends one with a
 deadlock. With the first read, a new user path has only inserts, and a locking

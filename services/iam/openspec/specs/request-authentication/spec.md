@@ -45,11 +45,15 @@ IAM SHALL accept an issuer URL and a JWKS URL only with the `https` scheme. The
 
 ### Requirement: User identity from the ext claim
 IAM SHALL take the user ID from `ext.user_id` and the external ID from `sub`.
-`ext.user_id` MUST be a decimal string of a nonzero unsigned 64-bit integer.
-IAM parses it as a number, so `"42"` and `"042"` are the same user.
+`ext.user_id` MUST be a UUIDv7 (RFC 9562) in the canonical text form of 36
+characters, for example `"0193c8a0-6f2e-7a3b-9c4d-5e6f7a8b9c0d"`. IAM parses it
+to its 16 bytes, so upper case and lower case hex digits give the same user.
+IAM stores the 16 bytes in `users.id` and `devices.user_id`, which are
+`BINARY(16)` columns.
 
 #### Scenario: Missing or invalid user ID
-- **WHEN** `ext.user_id` is absent, empty, not a decimal number, or zero, or `sub` is empty
+- **WHEN** `ext.user_id` is absent, empty, not in the canonical text form, or not a
+  UUIDv7 (another version, another variant, or the nil UUID), or `sub` is empty
 - **THEN** IAM answers 401 with the error `invalid_token`
 
 ### Requirement: Phone hash from the identity provider

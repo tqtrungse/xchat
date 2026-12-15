@@ -42,6 +42,7 @@ require (
 	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/gin-gonic/gin v1.12.0
 	github.com/google/go-cmp v0.7.0
+	github.com/google/uuid v1.6.0
 	github.com/mailru/easyjson v0.9.2
 	github.com/spf13/viper v1.21.0
 	github.com/stretchr/testify v1.12.1

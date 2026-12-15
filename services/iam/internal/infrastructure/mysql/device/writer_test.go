@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"xchat/services/iam/internal/domain/device"
-	"xchat/services/iam/internal/domain/user"
 
 	"xchat/pkg/database/sql"
 	"xchat/pkg/database/sql/mocks"
@@ -61,7 +60,7 @@ func Test_DeviceWriter_Create(t *testing.T) {
 					ExpectExec(query).
 					WithArgs(
 						device.ID(1),
-						user.ID(11),
+						testUserID[:],
 						"iPhoneX-IOS10",
 						device.StateActive,
 						peerPub,
@@ -71,7 +70,7 @@ func Test_DeviceWriter_Create(t *testing.T) {
 			},
 			args: device.Info{
 				ID:          device.ID(1),
-				UserID:      user.ID(11),
+				UserID:      testUserID,
 				Name:        "iPhoneX-IOS10",
 				State:       device.StateActive,
 				PeerPub:     peerPub,
@@ -85,7 +84,7 @@ func Test_DeviceWriter_Create(t *testing.T) {
 					ExpectExec(query).
 					WithArgs(
 						device.ID(1),
-						user.ID(11),
+						testUserID[:],
 						"iPhoneX-IOS10",
 						device.StateActive,
 						peerPub,
@@ -95,7 +94,7 @@ func Test_DeviceWriter_Create(t *testing.T) {
 			},
 			args: device.Info{
 				ID:          device.ID(1),
-				UserID:      user.ID(11),
+				UserID:      testUserID,
 				Name:        "iPhoneX-IOS10",
 				State:       device.StateActive,
 				PeerPub:     peerPub,
@@ -109,7 +108,7 @@ func Test_DeviceWriter_Create(t *testing.T) {
 					ExpectExec(query).
 					WithArgs(
 						device.ID(1),
-						user.ID(11),
+						testUserID[:],
 						"iPhoneX-IOS10",
 						device.StateActive,
 						peerPub,
@@ -119,7 +118,7 @@ func Test_DeviceWriter_Create(t *testing.T) {
 			},
 			args: device.Info{
 				ID:          device.ID(1),
-				UserID:      user.ID(11),
+				UserID:      testUserID,
 				Name:        "iPhoneX-IOS10",
 				State:       device.StateActive,
 				PeerPub:     peerPub,
@@ -134,7 +133,7 @@ func Test_DeviceWriter_Create(t *testing.T) {
 					ExpectExec(query).
 					WithArgs(
 						device.ID(1),
-						user.ID(11),
+						testUserID[:],
 						"iPhoneX-IOS10",
 						device.StateActive,
 						peerPub,
@@ -144,7 +143,7 @@ func Test_DeviceWriter_Create(t *testing.T) {
 			},
 			args: device.Info{
 				ID:          device.ID(1),
-				UserID:      user.ID(11),
+				UserID:      testUserID,
 				Name:        "iPhoneX-IOS10",
 				State:       device.StateActive,
 				PeerPub:     peerPub,
@@ -159,7 +158,7 @@ func Test_DeviceWriter_Create(t *testing.T) {
 					ExpectExec(query).
 					WithArgs(
 						device.ID(1),
-						user.ID(11),
+						testUserID[:],
 						"iPhoneX-IOS10",
 						device.StateActive,
 						peerPub,
@@ -169,7 +168,7 @@ func Test_DeviceWriter_Create(t *testing.T) {
 			},
 			args: device.Info{
 				ID:          device.ID(1),
-				UserID:      user.ID(11),
+				UserID:      testUserID,
 				Name:        "iPhoneX-IOS10",
 				State:       device.StateActive,
 				PeerPub:     peerPub,

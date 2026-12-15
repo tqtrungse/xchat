@@ -197,9 +197,10 @@ func newRegisterDeviceFixtureWithTimeout(
 }
 
 // testIdentity is the identity that the handler must give to the use case for
-// testToken("42"): the user ID, the "sub" claim, and the phone hash of the token.
+// testToken(testUserIDText): the user ID, the "sub" claim, and the phone hash of
+// the token.
 var testIdentity = register.Identity{
-	UserID:     42,
+	UserID:     testUserID,
 	ExternalID: testSubject,
 	PhoneHash:  testPhoneHash,
 }
@@ -271,7 +272,7 @@ func (f *registerDeviceFixture) requireRejections(t *testing.T, want map[rejecti
 }
 
 func TestRegisterDeviceSuccess(t *testing.T) {
-	f := newRegisterDeviceFixture(t, testToken("42"))
+	f := newRegisterDeviceFixture(t, testToken(testUserIDText))
 	f.expectRegister(
 		func(req *register.Request) { requireValidRegisterDeviceRequest(t, req) },
 		&register.Response{DeviceID: "dev-1"},
@@ -304,7 +305,7 @@ func TestRegisterDeviceAcceptsLargestValidBody(t *testing.T) {
 		`","device_identity_pub":"` + key + `"}`
 	require.Len(t, body, 1056)
 
-	f := newRegisterDeviceFixture(t, testToken("42"))
+	f := newRegisterDeviceFixture(t, testToken(testUserIDText))
 	f.expectRegister(
 		func(req *register.Request) {
 			require.Equal(t, username, req.Username)
@@ -328,7 +329,7 @@ func TestRegisterDeviceAcceptsBodyAtLimit(t *testing.T) {
 		strings.Repeat(" ", maxRegisterDeviceBodyBytes-len(validRegisterDeviceBody))
 	require.Len(t, body, maxRegisterDeviceBodyBytes)
 
-	f := newRegisterDeviceFixture(t, testToken("42"))
+	f := newRegisterDeviceFixture(t, testToken(testUserIDText))
 	f.expectRegister(
 		func(req *register.Request) { requireValidRegisterDeviceRequest(t, req) },
 		&register.Response{DeviceID: "dev-1"},
@@ -344,7 +345,7 @@ func TestRegisterDeviceAcceptsBodyAtLimit(t *testing.T) {
 // TestRegisterDeviceReadsBodyInParts checks that the handler reads a body that
 // the reader returns one byte at a time. A network body can arrive in parts.
 func TestRegisterDeviceReadsBodyInParts(t *testing.T) {
-	f := newRegisterDeviceFixture(t, testToken("42"))
+	f := newRegisterDeviceFixture(t, testToken(testUserIDText))
 	f.expectRegister(
 		func(req *register.Request) { requireValidRegisterDeviceRequest(t, req) },
 		&register.Response{DeviceID: "dev-1"},
@@ -367,7 +368,7 @@ func TestRegisterDeviceReadsBodyInParts(t *testing.T) {
 // gives 400, and that the response does not contain the text of the error. The
 // use case has no expectation, so a call to it fails the test.
 func TestRegisterDeviceRejectsBodyReadError(t *testing.T) {
-	f := newRegisterDeviceFixture(t, testToken("42"))
+	f := newRegisterDeviceFixture(t, testToken(testUserIDText))
 
 	request := httptest.NewRequest(
 		nethttp.MethodPost,
@@ -395,7 +396,7 @@ func TestRegisterDeviceRejectsBodyReadError(t *testing.T) {
 // hash from the claims only. A client must not choose the phone hash.
 // expectRegister requires the phone hash of testToken.
 func TestRegisterDeviceIgnoresPhoneInBody(t *testing.T) {
-	f := newRegisterDeviceFixture(t, testToken("42"))
+	f := newRegisterDeviceFixture(t, testToken(testUserIDText))
 	f.expectRegister(nil, &register.Response{DeviceID: "dev-1"}, nil)
 
 	recorder := f.post(`{
@@ -446,7 +447,7 @@ func TestRegisterDeviceRejectsRequest(t *testing.T) {
 			// The token has a valid user ID. Thus, only the empty subject rejects
 			// it. The handler needs the "sub" claim as the external ID of the user.
 			name:       "empty subject",
-			claims:     testTokenWithSubject("42", ""),
+			claims:     testTokenWithSubject(testUserIDText, ""),
 			body:       validRegisterDeviceBody,
 			wantStatus: nethttp.StatusUnauthorized,
 			wantJSON:   `{"error":"invalid_token","error_description":"failed to verify token"}`,
@@ -455,7 +456,7 @@ func TestRegisterDeviceRejectsRequest(t *testing.T) {
 			},
 		},
 		{
-			name:       "user id is not a number",
+			name:       "user id is not a UUID",
 			claims:     testToken("auth0|42"),
 			body:       validRegisterDeviceBody,
 			wantStatus: nethttp.StatusUnauthorized,
@@ -465,8 +466,20 @@ func TestRegisterDeviceRejectsRequest(t *testing.T) {
 			},
 		},
 		{
-			name:       "user id is zero",
-			claims:     testToken("0"),
+			// IAM used Snowflake IDs before UUIDv7. A token with the old ID
+			// must not pass.
+			name:       "user id is a Snowflake ID",
+			claims:     testToken("123456789012345678"),
+			body:       validRegisterDeviceBody,
+			wantStatus: nethttp.StatusUnauthorized,
+			wantJSON:   `{"error":"invalid_token","error_description":"failed to verify token"}`,
+			wantRejections: map[rejection.Reason]uint64{
+				rejection.AuthToken: 1,
+			},
+		},
+		{
+			name:       "user id is the nil UUID",
+			claims:     testToken("00000000-0000-0000-0000-000000000000"),
 			body:       validRegisterDeviceBody,
 			wantStatus: nethttp.StatusUnauthorized,
 			wantJSON:   `{"error":"invalid_token","error_description":"failed to verify token"}`,
@@ -479,7 +492,7 @@ func TestRegisterDeviceRejectsRequest(t *testing.T) {
 			// phone hash rejects it. This is an error of the token, so the
 			// response is 401 and the rejection is a token rejection.
 			name:       "no phone hash",
-			claims:     testTokenWithPhoneHash("42", nil),
+			claims:     testTokenWithPhoneHash(testUserIDText, nil),
 			body:       validRegisterDeviceBody,
 			wantStatus: nethttp.StatusUnauthorized,
 			wantJSON:   `{"error":"invalid_token","error_description":"failed to verify token"}`,
@@ -489,7 +502,7 @@ func TestRegisterDeviceRejectsRequest(t *testing.T) {
 		},
 		{
 			name:       "empty phone hash",
-			claims:     testTokenWithPhoneHash("42", []byte{}),
+			claims:     testTokenWithPhoneHash(testUserIDText, []byte{}),
 			body:       validRegisterDeviceBody,
 			wantStatus: nethttp.StatusUnauthorized,
 			wantJSON:   `{"error":"invalid_token","error_description":"failed to verify token"}`,
@@ -501,7 +514,7 @@ func TestRegisterDeviceRejectsRequest(t *testing.T) {
 			// The handler checks the token before it reads the body. A body that
 			// is not valid does not change the result.
 			name:       "no phone hash and malformed json",
-			claims:     testTokenWithPhoneHash("42", nil),
+			claims:     testTokenWithPhoneHash(testUserIDText, nil),
 			body:       `{"username":`,
 			wantStatus: nethttp.StatusUnauthorized,
 			wantJSON:   `{"error":"invalid_token","error_description":"failed to verify token"}`,
@@ -511,7 +524,7 @@ func TestRegisterDeviceRejectsRequest(t *testing.T) {
 		},
 		{
 			name:       "malformed json",
-			claims:     testToken("42"),
+			claims:     testToken(testUserIDText),
 			body:       `{"username":`,
 			wantStatus: nethttp.StatusBadRequest,
 			wantJSON:   `{"error":"invalid_request_body","error_description":"invalid request body"}`,
@@ -521,7 +534,7 @@ func TestRegisterDeviceRejectsRequest(t *testing.T) {
 		},
 		{
 			name:       "body is too large",
-			claims:     testToken("42"),
+			claims:     testToken(testUserIDText),
 			body:       `{"username":"` + strings.Repeat("a", maxRegisterDeviceBodyBytes) + `"}`,
 			wantStatus: nethttp.StatusRequestEntityTooLarge,
 			wantJSON:   `{"error":"request_too_large","error_description":"request body is too large"}`,
@@ -533,7 +546,7 @@ func TestRegisterDeviceRejectsRequest(t *testing.T) {
 			// The smallest body that is too large. The trailing spaces are valid
 			// JSON white space, so only the size rejects the body.
 			name:   "body is one byte over the limit",
-			claims: testToken("42"),
+			claims: testToken(testUserIDText),
 			body: validRegisterDeviceBody +
 				strings.Repeat(" ", maxRegisterDeviceBodyBytes+1-len(validRegisterDeviceBody)),
 			wantStatus: nethttp.StatusRequestEntityTooLarge,
@@ -607,7 +620,7 @@ func TestRegisterDeviceUsecaseErrors(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			f := newRegisterDeviceFixture(t, testToken("42"))
+			f := newRegisterDeviceFixture(t, testToken(testUserIDText))
 			f.expectRegister(nil, nil, test.err)
 
 			recorder := f.post(validRegisterDeviceBody)
@@ -641,7 +654,7 @@ func failWrites(err error) gin.HandlerFunc {
 // The decoder fills the password buffer before it reports the error. The use
 // case has no expectation, so a call to it fails the test.
 func TestRegisterDeviceClearsBuffersAfterDecodeFailure(t *testing.T) {
-	f := newRegisterDeviceFixture(t, testToken("42"))
+	f := newRegisterDeviceFixture(t, testToken(testUserIDText))
 
 	var cleared [][]byte
 	f.handler.clearBuffer = func(buf []byte) {
@@ -666,7 +679,7 @@ func TestRegisterDeviceClearsBuffersAfterDecodeFailure(t *testing.T) {
 // TestRegisterDeviceNilResponse checks that the handler gives 500 and does not
 // panic when the use case returns no response and no error.
 func TestRegisterDeviceNilResponse(t *testing.T) {
-	f := newRegisterDeviceFixture(t, testToken("42"))
+	f := newRegisterDeviceFixture(t, testToken(testUserIDText))
 	f.expectRegister(nil, nil, nil)
 
 	recorder := f.post(validRegisterDeviceBody)
@@ -715,7 +728,7 @@ func TestRegisterDeviceResponseWriteFailure(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			f := newRegisterDeviceFixture(t, testToken("42"), failWrites(test.err))
+			f := newRegisterDeviceFixture(t, testToken(testUserIDText), failWrites(test.err))
 			f.expectRegister(nil, &register.Response{DeviceID: "dev-1"}, nil)
 
 			f.post(validRegisterDeviceBody)
@@ -725,7 +738,7 @@ func TestRegisterDeviceResponseWriteFailure(t *testing.T) {
 			logged := f.log(t)
 			require.Contains(t, logged, test.wantLog)
 			require.NotContains(t, logged, test.wantNoLog)
-			require.Contains(t, logged, `"user_id":42`)
+			require.Contains(t, logged, `"user_id":"`+testUserIDText+`"`)
 		})
 	}
 }
@@ -751,7 +764,7 @@ func TestRegisterDeviceUsecaseDeadline(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			f := newRegisterDeviceFixtureWithTimeout(t, test.timeout, testToken("42"))
+			f := newRegisterDeviceFixtureWithTimeout(t, test.timeout, testToken(testUserIDText))
 
 			var usecaseCtx context.Context
 			f.usecase.

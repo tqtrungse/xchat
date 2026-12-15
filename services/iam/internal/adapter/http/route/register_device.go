@@ -13,7 +13,6 @@ import (
 
 	"xchat/services/iam/internal/adapter/http/rejection"
 	"xchat/services/iam/internal/application/device/register"
-	"xchat/services/iam/internal/domain/user"
 
 	"xchat/pkg/httpx"
 	"xchat/pkg/log"
@@ -114,7 +113,7 @@ func (h *RegisterDeviceHandler) handle(c *gin.Context) {
 	defer cancel()
 
 	identity := register.Identity{
-		UserID:     user.ID(userID),
+		UserID:     userID,
 		ExternalID: userExternalID,
 		PhoneHash:  phoneHash,
 	}
@@ -135,7 +134,7 @@ func (h *RegisterDeviceHandler) handle(c *gin.Context) {
 		// The use case must return a response when it returns no error.
 		h.logger.Error(
 			"register device returned no response",
-			zap.Uint64("user_id", userID),
+			zap.String("user_id", userID.String()),
 		)
 		httpx.RespondError(c, http.StatusInternalServerError, "internal_error", httpx.ErrInternal.Error())
 		return
@@ -152,7 +151,7 @@ func (h *RegisterDeviceHandler) handle(c *gin.Context) {
 		// the device afterward.
 		h.logger.Warn(
 			"client left before the response of register device",
-			zap.Uint64("user_id", userID),
+			zap.String("user_id", userID.String()),
 			zap.String("device_id", resp.DeviceID),
 		)
 
@@ -161,7 +160,7 @@ func (h *RegisterDeviceHandler) handle(c *gin.Context) {
 		// client.
 		h.logger.Error(
 			"failed to respond to register device",
-			zap.Uint64("user_id", userID),
+			zap.String("user_id", userID.String()),
 			zap.Error(err),
 		)
 	}

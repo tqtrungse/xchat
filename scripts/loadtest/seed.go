@@ -15,10 +15,12 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -34,10 +36,14 @@ const (
 	// issuerKeyID is the "kid" of the issuer key in the JWKS and in each token.
 	issuerKeyID = "loadtest-1"
 
-	// The seed IDs are far from the Snowflake IDs that IAM makes, so a seed row
-	// never has the ID of a row that IAM creates.
-	firstUserID   uint64 = 1_000_000_000
+	// The seed device IDs are far from the Snowflake IDs that IAM makes, so a
+	// seed row never has the ID of a row that IAM creates.
 	firstDeviceID uint64 = 2_000_000_000
+
+	// seedUserIDMillis is the timestamp in each seed user ID: 2020-01-01T00:00:00Z
+	// in Unix milliseconds. The identity provider makes UUIDv7 user IDs with
+	// the current time, so a seed user ID is far from a real user ID.
+	seedUserIDMillis uint64 = 1_577_836_800_000
 
 	// seedBatchRows is the number of rows in one INSERT statement.
 	seedBatchRows = 1000
@@ -55,7 +61,7 @@ type seedConfig struct {
 
 // seedUser holds the values of one user and its only device.
 type seedUser struct {
-	userID       uint64
+	userID       [16]byte
 	deviceID     uint64
 	externalID   string
 	username     string
@@ -111,8 +117,8 @@ func runSeed(args []string) error {
 	if err != nil {
 		return err
 	}
-	if config.users <= 0 {
-		return fmt.Errorf("-users must be positive, got %d", config.users)
+	if config.users <= 0 || config.users > math.MaxUint32 {
+		return fmt.Errorf("-users must be in [1, %d], got %d", uint64(math.MaxUint32), config.users)
 	}
 
 	issuerKey, err := loadIssuerKey(filepath.Join(config.dataDir, issuerKeyFile))
@@ -154,7 +160,7 @@ func newSeedUser(idx int) seedUser {
 	peerKey, _ := ecdh.X25519().NewPrivateKey(derivedBytes("peer", idx, 32))
 
 	return seedUser{
-		userID:       firstUserID + uint64(idx),
+		userID:       seedUserID(idx),
 		deviceID:     firstDeviceID + uint64(idx),
 		externalID:   "loadtest|" + strconv.Itoa(idx),
 		username:     "lt" + strconv.Itoa(idx),
@@ -163,6 +169,28 @@ func newSeedUser(idx int) seedUser {
 		peerPub:      peerKey.PublicKey().Bytes(),
 		identityPub:  identityKey.Public().(ed25519.PublicKey),
 	}
+}
+
+// seedUserID makes the UUIDv7 (RFC 9562) of user number idx. The timestamp
+// is seedUserIDMillis. The last 4 bytes hold idx, so each idx has a different
+// ID. The other random bits come from derivedBytes, so two runs make the same
+// ID. idx must be less than 2^32.
+func seedUserID(idx int) [16]byte {
+	var userID [16]byte
+	timestamp := binary.BigEndian.AppendUint64(nil, seedUserIDMillis)
+	copy(userID[:6], timestamp[2:])
+	copy(userID[6:12], derivedBytes("user", idx, 6))
+	binary.BigEndian.PutUint32(userID[12:], uint32(idx))
+	userID[6] = userID[6]&0x0f | 0x70 // version 7
+	userID[8] = userID[8]&0x3f | 0x80 // variant 10 of RFC 9562
+	return userID
+}
+
+// formatUUID gives the canonical text form of a UUID in lower case. IAM reads
+// ext.user_id in this form.
+func formatUUID(uuid [16]byte) string {
+	hexText := hex.EncodeToString(uuid[:])
+	return hexText[0:8] + "-" + hexText[8:12] + "-" + hexText[12:16] + "-" + hexText[16:20] + "-" + hexText[20:]
 }
 
 // derivedBytes gives the first size bytes of SHA-256(label, idx).
@@ -188,8 +216,8 @@ func writeSeedSQL(output io.Writer, users []seedUser) error {
 			if idx > 0 {
 				_, _ = fmt.Fprint(writer, ",")
 			}
-			_, _ = fmt.Fprintf(writer, "(%d,'%s','%s',X'%x',1,X'%x',1)",
-				user.userID, user.externalID, user.username, user.passwordHash, user.phoneHash)
+			_, _ = fmt.Fprintf(writer, "(X'%x','%s','%s',X'%x',1,X'%x',1)",
+				user.userID[:], user.externalID, user.username, user.passwordHash, user.phoneHash)
 		}
 		_, _ = fmt.Fprintln(writer, ";")
 	}
@@ -201,8 +229,8 @@ func writeSeedSQL(output io.Writer, users []seedUser) error {
 			if idx > 0 {
 				_, _ = fmt.Fprint(writer, ",")
 			}
-			_, _ = fmt.Fprintf(writer, "(%d,%d,'loadtest',1,X'%x',X'%x')",
-				user.deviceID, user.userID, user.peerPub, user.identityPub)
+			_, _ = fmt.Fprintf(writer, "(%d,X'%x','loadtest',1,X'%x',X'%x')",
+				user.deviceID, user.userID[:], user.peerPub, user.identityPub)
 		}
 		_, _ = fmt.Fprintln(writer, ";")
 	}
@@ -239,7 +267,7 @@ func signTokens(issuerKey *rsa.PrivateKey, users []seedUser, config seedConfig, 
 					ExpiresAt: now.Add(config.tokenTTL).Unix(),
 					Scope:     "openid",
 					Extension: tokenExtension{
-						UserID:    strconv.FormatUint(users[idx].userID, 10),
+						UserID:    formatUUID(users[idx].userID),
 						PhoneHash: users[idx].phoneHash,
 					},
 				}
