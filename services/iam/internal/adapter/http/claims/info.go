@@ -6,6 +6,7 @@
 package claims
 
 import (
+	"xchat/services/iam/internal/domain/token"
 	"xchat/services/iam/internal/domain/user"
 
 	"xchat/pkg/httpx"
@@ -17,6 +18,10 @@ import (
 // Info holds the private claims of IAM. The identity provider puts them in
 // the "ext" claim of the access token.
 type Info struct {
+	// TokenID is the ID of access token, in the canonical text form of a
+	// UUIDv4. The identity provider adds it.
+	TokenID string `json:"token_id"`
+
 	// UserID is the ID of the user in IAM, in the canonical text form of a
 	// UUIDv7. The identity provider adds it.
 	UserID string `json:"user_id"`
@@ -39,23 +44,32 @@ func AuthenticatedPhoneHash(c *gin.Context) []byte {
 	return claims.Extension.PhoneHash
 }
 
-// AuthenticatedUserID gives the ID of the user and the "sub" claim of the
-// token. ok is false if the claims are missing, if the subject is empty, or if
-// the ID is not a canonical UUIDv7. A handler answers that case with
-// RespondInvalidToken of xchat/pkg/httpx.
+// Authenticated gives the claims that the authentication middleware attached
+// to the request. The claims must have a token ID that is a canonical UUIDv4, a
+// user ID that is a canonical UUIDv7, a nonempty subject, and the exp claim. ok
+// is false if a claim is missing or not valid. The handler answers that case
+// with RespondInvalidToken of xchat/pkg/httpx.
 //
-// The ID is parsed to its 16 bytes so that alternate spellings, such as upper
-// case and lower case hex digits, are the same user. Otherwise, they could
-// create separate quotas.
-func AuthenticatedUserID(c *gin.Context) (userID user.ID, userExternalID string, ok bool) {
+// The function checks each ID in its parsed form, so upper case and lower case
+// hex digits are the same ID. Thus, the token ID matches the token revocation
+// row, and the user ID cannot create separate quotas.
+func Authenticated(c *gin.Context) (*jwt.ExtClaims[Info], bool) {
 	claims, ok := httpx.ClaimsFromContext[*jwt.ExtClaims[Info]](c)
-	if !ok || claims == nil || claims.Extension.UserID == "" || claims.Subject == "" {
-		return user.ID{}, "", false
+	if !ok ||
+		claims == nil ||
+		claims.Extension.TokenID == "" ||
+		claims.Extension.UserID == "" ||
+		claims.Subject == "" ||
+		claims.ExpiresAt == nil {
+		return nil, false
 	}
 
-	userID, err := user.ParseID(claims.Extension.UserID)
-	if err != nil {
-		return user.ID{}, "", false
+	if _, err := user.ParseID(claims.Extension.UserID); err != nil {
+		return nil, false
 	}
-	return userID, claims.Subject, true
+	if _, err := token.ParseID(claims.Extension.TokenID); err != nil {
+		return nil, false
+	}
+
+	return claims, true
 }

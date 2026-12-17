@@ -6,13 +6,14 @@
 package route
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"time"
 
+	"xchat/services/iam/internal/adapter/http/claims"
 	"xchat/services/iam/internal/adapter/http/rejection"
 	"xchat/services/iam/internal/application/device/register"
+	"xchat/services/iam/internal/domain/user"
 
 	"xchat/pkg/httpx"
 	"xchat/pkg/log"
@@ -35,16 +36,6 @@ const (
 	// that the use case rejects as busy.
 	retryAfterBusySeconds = "1"
 )
-
-// DeviceRegisterer is the use case that the handler of POST /api/device/register
-// calls. *register.Usecase implements it.
-type DeviceRegisterer interface {
-	Register(
-		ctx context.Context,
-		identity *register.Identity,
-		req *register.Request,
-	) (*register.Response, error)
-}
 
 // RegisterDeviceHandler handles POST /api/device/register. It registers a
 // device for the user in the token. The use case creates the user if it does
@@ -87,10 +78,17 @@ func (h *RegisterDeviceHandler) Mount(group *gin.RouterGroup) {
 }
 
 func (h *RegisterDeviceHandler) handle(c *gin.Context) {
-	userID, userExternalID, authenticated := requireAuthenticatedUser(c, h.rejections)
+	authClaims, authenticated := claims.Authenticated(c)
 	if !authenticated {
+		rejectInvalidToken(c, h.rejections)
 		return
 	}
+	userID, err := user.ParseID(authClaims.Extension.UserID)
+	if err != nil {
+		rejectInvalidToken(c, h.rejections)
+		return
+	}
+	userExternalID := authClaims.Subject
 
 	phoneHash, hasPhoneHash := requirePhoneHash(c, h.rejections)
 	if !hasPhoneHash {

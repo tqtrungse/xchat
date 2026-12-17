@@ -17,6 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const testLogoutURL = "https://auth.example.com/v2/logout?client_id=client-1&returnTo=https%3A%2F%2Fapp.example.com"
+
 func TestLoadConfig(t *testing.T) {
 	t.Parallel()
 
@@ -26,6 +28,8 @@ func TestLoadConfig(t *testing.T) {
 		nilLoader                                bool
 		wantRegisterDeviceTimeout                time.Duration
 		wantIssueDeviceTicketTimeout             time.Duration
+		wantLogoutTimeout                        time.Duration
+		wantLogoutURL                            string
 		wantIssueDeviceTicketRateLimitInterval   time.Duration
 		wantIssueDeviceTicketRateLimitBurst      int
 		wantIssueDeviceTicketRateLimitMaxEntries int
@@ -35,24 +39,30 @@ func TestLoadConfig(t *testing.T) {
 			nilLoader:                    true,
 			wantRegisterDeviceTimeout:    3 * time.Second,
 			wantIssueDeviceTicketTimeout: time.Second,
+			wantLogoutTimeout:            time.Second,
 		},
 		{
 			name:                         "empty loader gives the defaults",
 			values:                       map[string]string{},
 			wantRegisterDeviceTimeout:    3 * time.Second,
 			wantIssueDeviceTicketTimeout: time.Second,
+			wantLogoutTimeout:            time.Second,
 		},
 		{
 			name: "loader values replace the defaults",
 			values: map[string]string{
 				"HTTP_REGISTER_DEVICE_TIMEOUT":                    "5s",
 				"HTTP_ISSUE_DEVICE_TICKET_TIMEOUT":                "500ms",
+				"HTTP_LOGOUT_TIMEOUT":                             "2s",
+				"HTTP_SERVER_OIDC_LOGOUT_URL":                     testLogoutURL,
 				"HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_INTERVAL":    "2s",
 				"HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_BURST":       "5",
 				"HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_MAX_ENTRIES": "100",
 			},
 			wantRegisterDeviceTimeout:                5 * time.Second,
 			wantIssueDeviceTicketTimeout:             500 * time.Millisecond,
+			wantLogoutTimeout:                        2 * time.Second,
+			wantLogoutURL:                            testLogoutURL,
 			wantIssueDeviceTicketRateLimitInterval:   2 * time.Second,
 			wantIssueDeviceTicketRateLimitBurst:      5,
 			wantIssueDeviceTicketRateLimitMaxEntries: 100,
@@ -62,20 +72,24 @@ func TestLoadConfig(t *testing.T) {
 			values: map[string]string{
 				"HTTP_REGISTER_DEVICE_TIMEOUT":     "0s",
 				"HTTP_ISSUE_DEVICE_TICKET_TIMEOUT": "0s",
+				"HTTP_LOGOUT_TIMEOUT":              "0s",
 			},
 			wantRegisterDeviceTimeout:    3 * time.Second,
 			wantIssueDeviceTicketTimeout: time.Second,
+			wantLogoutTimeout:            time.Second,
 		},
 		{
 			name: "negative value stays negative",
 			values: map[string]string{
 				"HTTP_REGISTER_DEVICE_TIMEOUT":                 "-1s",
 				"HTTP_ISSUE_DEVICE_TICKET_TIMEOUT":             "-1s",
+				"HTTP_LOGOUT_TIMEOUT":                          "-1s",
 				"HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_INTERVAL": "-1s",
 				"HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_BURST":    "-1",
 			},
 			wantRegisterDeviceTimeout:              -time.Second,
 			wantIssueDeviceTicketTimeout:           -time.Second,
+			wantLogoutTimeout:                      -time.Second,
 			wantIssueDeviceTicketRateLimitInterval: -time.Second,
 			wantIssueDeviceTicketRateLimitBurst:    -1,
 		},
@@ -100,6 +114,8 @@ func TestLoadConfig(t *testing.T) {
 
 			require.Equal(t, test.wantRegisterDeviceTimeout, got.RegisterDeviceTimeout)
 			require.Equal(t, test.wantIssueDeviceTicketTimeout, got.IssueDeviceTicketTimeout)
+			require.Equal(t, test.wantLogoutTimeout, got.LogoutTimeout)
+			require.Equal(t, test.wantLogoutURL, got.LogoutURL)
 			require.Equal(t, test.wantIssueDeviceTicketRateLimitInterval, got.IssueDeviceTicketRateLimitInterval)
 			require.Equal(t, test.wantIssueDeviceTicketRateLimitBurst, got.IssueDeviceTicketRateLimitBurst)
 			require.Equal(t, test.wantIssueDeviceTicketRateLimitMaxEntries, got.IssueDeviceTicketRateLimitMaxEntries)
@@ -121,11 +137,21 @@ func TestLoadConfigReadsPeakUsers(t *testing.T) {
 func TestLoadConfigRejectsEmptyValue(t *testing.T) {
 	t.Parallel()
 
-	loader := viper.New()
-	loader.Set("HTTP_REGISTER_DEVICE_TIMEOUT", "")
+	for _, key := range []string{
+		"HTTP_REGISTER_DEVICE_TIMEOUT",
+		"HTTP_ISSUE_DEVICE_TICKET_TIMEOUT",
+		"HTTP_LOGOUT_TIMEOUT",
+	} {
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
 
-	_, err := LoadConfig(config.NewViperLoader(loader))
-	require.ErrorContains(t, err, "HTTP_REGISTER_DEVICE_TIMEOUT: value must not be empty")
+			loader := viper.New()
+			loader.Set(key, "")
+
+			_, err := LoadConfig(config.NewViperLoader(loader))
+			require.ErrorContains(t, err, key+": value must not be empty")
+		})
+	}
 }
 
 func TestLoadConfigRejectsWrongType(t *testing.T) {
@@ -162,14 +188,21 @@ func TestConfigIssueDeviceTicketRateLimit(t *testing.T) {
 	})
 }
 
-// withDeadlines gives cfg the default deadlines when it has none, so a test of
-// the limiter table does not depend on the deadline rules.
+// withDeadlines gives cfg the default deadlines and a valid logout URL when it
+// has none, so a test of the limiter table does not depend on the deadline and
+// URL rules.
 func withDeadlines(cfg Config) Config {
 	if cfg.RegisterDeviceTimeout == 0 {
 		cfg.RegisterDeviceTimeout = defaultRegisterDeviceTimeout
 	}
 	if cfg.IssueDeviceTicketTimeout == 0 {
 		cfg.IssueDeviceTicketTimeout = defaultIssueDeviceTicketTimeout
+	}
+	if cfg.LogoutTimeout == 0 {
+		cfg.LogoutTimeout = defaultLogoutTimeout
+	}
+	if cfg.LogoutURL == "" {
+		cfg.LogoutURL = testLogoutURL
 	}
 	return cfg
 }
@@ -262,6 +295,92 @@ func TestConfigValidate(t *testing.T) {
 	}
 }
 
+// TestConfigValidateLogoutURL checks the Auth0 logout URL rules.
+func TestConfigValidateLogoutURL(t *testing.T) {
+	t.Parallel()
+
+	valid := Config{
+		RegisterDeviceTimeout:    time.Second,
+		IssueDeviceTicketTimeout: time.Second,
+		LogoutTimeout:            time.Second,
+	}
+
+	for _, test := range []struct {
+		name    string
+		url     string
+		wantErr string
+	}{
+		{
+			name: "https URL with client ID and return URL",
+			url:  testLogoutURL,
+		},
+		{
+			name:    "missing URL",
+			wantErr: "HTTP_SERVER_OIDC_LOGOUT_URL is required",
+		},
+		{
+			name:    "relative URL",
+			url:     "/v2/logout",
+			wantErr: "is not an absolute URL",
+		},
+		{
+			name: "http loopback URL",
+			url:  "http://localhost:8080/v2/logout?client_id=client-1&returnTo=https%3A%2F%2Fapp.example.com",
+		},
+		{
+			name: "http IPv4 loopback URL",
+			url:  "http://127.0.0.1:8080/v2/logout?client_id=client-1&returnTo=https%3A%2F%2Fapp.example.com",
+		},
+		{
+			name: "http IPv6 loopback URL",
+			url:  "http://[::1]:8080/v2/logout?client_id=client-1&returnTo=https%3A%2F%2Fapp.example.com",
+		},
+		{
+			name:    "malformed URL",
+			url:     "https://auth.example.com/%zz",
+			wantErr: "is not an absolute URL",
+		},
+		{
+			name:    "http URL for a remote host",
+			url:     "http://auth.example.com/v2/logout?client_id=client-1&returnTo=https%3A%2F%2Fapp.example.com",
+			wantErr: "must use https",
+		},
+		{
+			name:    "URL without client ID",
+			url:     "https://auth.example.com/v2/logout?returnTo=https%3A%2F%2Fapp.example.com",
+			wantErr: "must have client_id and returnTo",
+		},
+		{
+			name:    "URL without return URL",
+			url:     "https://auth.example.com/v2/logout?client_id=client-1",
+			wantErr: "must have client_id and returnTo",
+		},
+		{
+			name:    "URL with empty client ID",
+			url:     "https://auth.example.com/v2/logout?client_id=&returnTo=https%3A%2F%2Fapp.example.com",
+			wantErr: "must have client_id and returnTo",
+		},
+		{
+			name:    "URL with empty return URL",
+			url:     "https://auth.example.com/v2/logout?client_id=client-1&returnTo=",
+			wantErr: "must have client_id and returnTo",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := valid
+			cfg.LogoutURL = test.url
+			err := cfg.Validate(30 * time.Second)
+			if test.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, test.wantErr)
+		})
+	}
+}
+
 func TestConfigValidateDeadlines(t *testing.T) {
 	t.Parallel()
 
@@ -270,6 +389,8 @@ func TestConfigValidateDeadlines(t *testing.T) {
 	valid := Config{
 		RegisterDeviceTimeout:    3 * time.Second,
 		IssueDeviceTicketTimeout: time.Second,
+		LogoutTimeout:            time.Second,
+		LogoutURL:                testLogoutURL,
 	}
 
 	for _, test := range []struct {
@@ -288,6 +409,8 @@ func TestConfigValidateDeadlines(t *testing.T) {
 			cfg: Config{
 				RegisterDeviceTimeout:    writeTimeout - time.Millisecond,
 				IssueDeviceTicketTimeout: writeTimeout - time.Millisecond,
+				LogoutTimeout:            writeTimeout - time.Millisecond,
+				LogoutURL:                testLogoutURL,
 			},
 			writeTimeout: writeTimeout,
 		},
@@ -356,6 +479,49 @@ func TestConfigValidateDeadlines(t *testing.T) {
 			},
 			writeTimeout: writeTimeout,
 			wantErr:      "HTTP_ISSUE_DEVICE_TICKET_TIMEOUT",
+		},
+		{
+			name: "zero logout deadline",
+			cfg: Config{
+				RegisterDeviceTimeout:    time.Second,
+				IssueDeviceTicketTimeout: time.Second,
+				LogoutURL:                testLogoutURL,
+			},
+			writeTimeout: writeTimeout,
+			wantErr:      "HTTP_LOGOUT_TIMEOUT must be positive, got 0s",
+		},
+		{
+			name: "negative logout deadline",
+			cfg: Config{
+				RegisterDeviceTimeout:    time.Second,
+				IssueDeviceTicketTimeout: time.Second,
+				LogoutTimeout:            -time.Second,
+				LogoutURL:                testLogoutURL,
+			},
+			writeTimeout: writeTimeout,
+			wantErr:      "HTTP_LOGOUT_TIMEOUT must be positive, got -1s",
+		},
+		{
+			name: "logout deadline equals the write timeout",
+			cfg: Config{
+				RegisterDeviceTimeout:    time.Second,
+				IssueDeviceTicketTimeout: time.Second,
+				LogoutTimeout:            writeTimeout,
+				LogoutURL:                testLogoutURL,
+			},
+			writeTimeout: writeTimeout,
+			wantErr:      "HTTP_LOGOUT_TIMEOUT is 30s, but it must be less than HTTP_WRITE_TIMEOUT, 30s",
+		},
+		{
+			name: "logout deadline exceeds the write timeout",
+			cfg: Config{
+				RegisterDeviceTimeout:    time.Second,
+				IssueDeviceTicketTimeout: time.Second,
+				LogoutTimeout:            writeTimeout + time.Second,
+				LogoutURL:                testLogoutURL,
+			},
+			writeTimeout: writeTimeout,
+			wantErr:      "HTTP_LOGOUT_TIMEOUT",
 		},
 		{
 			name:         "disabled write timeout accepts a positive deadline",

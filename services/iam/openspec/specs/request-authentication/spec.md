@@ -25,7 +25,8 @@ IAM SHALL require an `Authorization: Bearer <token>` header on each request unde
 IAM SHALL accept a token only if its RS256 signature verifies with a key from the
 configured JWKS, its `iss` equals the configured issuer, its `aud` contains the
 configured audience, and it has an `exp` claim that is not in the past. IAM allows
-a clock skew of 30 seconds.
+a clock skew of 10 seconds (`jwt.ClockSkew`), so it accepts a token until `exp`
+plus 10 seconds.
 
 #### Scenario: Token that does not verify
 - **WHEN** the signature, the issuer, the audience, or the expiry is not valid, or the token uses an algorithm other than RS256
@@ -54,6 +55,18 @@ IAM stores the 16 bytes in `users.id` and `devices.user_id`, which are
 #### Scenario: Missing or invalid user ID
 - **WHEN** `ext.user_id` is absent, empty, not in the canonical text form, or not a
   UUIDv7 (another version, another variant, or the nil UUID), or `sub` is empty
+- **THEN** IAM answers 401 with the error `invalid_token`
+
+### Requirement: Token ID from the ext claim
+IAM SHALL take the token ID from `ext.token_id`. The value MUST be a UUIDv4
+(RFC 9562) in the canonical text form of 36 characters, for example
+`"f47ac10b-58cc-4372-a567-0e02b2c3d479"`. IAM parses it to its 16 bytes, so upper
+case and lower case hex digits give the same token ID. IAM uses the 16 bytes as
+the ID in `revoked_tokens`.
+
+#### Scenario: Missing or invalid token ID
+- **WHEN** `ext.token_id` is absent, empty, not in the canonical text form, or is
+  not a UUIDv4 (another version, another variant, or the nil UUID)
 - **THEN** IAM answers 401 with the error `invalid_token`
 
 ### Requirement: Phone hash from the identity provider

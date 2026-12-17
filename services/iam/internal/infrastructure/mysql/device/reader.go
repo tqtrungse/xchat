@@ -11,6 +11,7 @@ import (
 
 	"xchat/services/iam/internal/application/device/issueticket"
 	"xchat/services/iam/internal/domain/device"
+	"xchat/services/iam/internal/domain/token"
 	"xchat/services/iam/internal/domain/user"
 
 	"xchat/pkg/database/sql"
@@ -28,30 +29,37 @@ func NewReader() Reader {
 // GetMeta reads the user ID of the owner, the state, and the identity public
 // key of the device. It returns nil if the device does not exist or is
 // deleted. The soft delete of Device adds the deleted_at condition.
-func (r *Reader) GetMeta(dbCtx context.Context, deviceID device.ID) (*issueticket.DeviceMeta, error) {
-	db, err := sql.ExtractDB(dbCtx)
+func (r *Reader) GetMeta(dbCtx context.Context, tokenID token.ID, deviceID device.ID) (*issueticket.DeviceMeta, error) {
+	val, err := sql.ExtractDB(dbCtx)
 	if err != nil {
 		return nil, err
 	}
+	db := val.(*gorm.DB)
 
 	type record struct {
-		UserID      user.ID
-		UserState   user.State
-		State       device.State
-		IdentityPub []byte
+		TokenRevoked bool
+		UserID       user.ID
+		UserState    user.State
+		State        device.State
+		IdentityPub  []byte
 	}
 
 	// The users table also has the columns id and state. Each column must
 	// have its table name, or MySQL rejects the query as ambiguous.
 	var deviceRecord record
-	err = db.(*gorm.DB).
+
+	subQuery := db.
+		Table("revoked_tokens").
+		Select("1").
+		Where("id = ?", tokenID).
+		Where("expires_at > CURRENT_TIMESTAMP(3)")
+
+	err = db.
 		Model(&Device{}).
-		Select([]string{
-			"users.id AS user_id",
-			"users.state AS user_state",
-			"devices.state",
-			"devices.identity_pub",
-		}).
+		Select(
+			"EXISTS(?) AS token_revoked, users.id AS user_id, users.state AS user_state, devices.state, devices.identity_pub",
+			subQuery,
+		).
 		Joins("INNER JOIN users ON users.id = devices.user_id").
 		Where("devices.id = ?", deviceID).
 		Take(&deviceRecord).
@@ -64,10 +72,11 @@ func (r *Reader) GetMeta(dbCtx context.Context, deviceID device.ID) (*issueticke
 	}
 
 	return &issueticket.DeviceMeta{
-		UserID:      deviceRecord.UserID,
-		UserState:   deviceRecord.UserState,
-		State:       deviceRecord.State,
-		IdentityPub: deviceRecord.IdentityPub,
+		TokenRevoked: deviceRecord.TokenRevoked,
+		UserID:       deviceRecord.UserID,
+		UserState:    deviceRecord.UserState,
+		State:        deviceRecord.State,
+		IdentityPub:  deviceRecord.IdentityPub,
 	}, nil
 }
 

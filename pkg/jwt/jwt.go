@@ -23,9 +23,14 @@ import (
 	"go.uber.org/zap"
 )
 
-const (
-	clockSkew = 30 * time.Second
+// ClockSkew is the leeway that Verify gives to the time claims of a token. It
+// covers the clock difference between the identity provider and this host.
+// Hosts sync their clocks with NTP, so a small leeway is sufficient. Verify
+// accepts a token until exp plus ClockSkew. A service that blocks a token until
+// it expires must keep the block for this time too.
+const ClockSkew = 10 * time.Second
 
+const (
 	// jwksRefreshInterval is the interval between two refreshes of a JWKS
 	// that has keys.
 	jwksRefreshInterval = 15 * time.Minute
@@ -177,7 +182,7 @@ func (a *auth[T]) newVerifier(ctx context.Context, strict bool) (*verifier, erro
 			jwt.WithIssuer(a.config.Issuer),
 			jwt.WithAudience(a.config.Audience),
 			jwt.WithExpirationRequired(),
-			jwt.WithLeeway(clockSkew),
+			jwt.WithLeeway(ClockSkew),
 		),
 		cancel: cancel,
 	}, nil

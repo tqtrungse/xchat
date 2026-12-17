@@ -12,7 +12,7 @@ import (
 )
 
 type User struct {
-	ID                 user.ID `gorm:"primaryKey;autoIncrement:false"`
+	ID                 user.ID `gorm:"primaryKey"`
 	ExternalID         string  `gorm:"<-:create"`
 	Username           string
 	PasswordHash       []byte

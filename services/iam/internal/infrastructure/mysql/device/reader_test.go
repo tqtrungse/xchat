@@ -17,6 +17,7 @@ import (
 
 	"xchat/services/iam/internal/application/device/issueticket"
 	"xchat/services/iam/internal/domain/device"
+	"xchat/services/iam/internal/domain/token"
 	"xchat/services/iam/internal/domain/user"
 
 	"xchat/pkg/database/sql"
@@ -31,6 +32,13 @@ import (
 var testUserID = user.ID{
 	0x01, 0x93, 0xc8, 0xa0, 0x6f, 0x2e, 0x7a, 0x3b,
 	0x9c, 0x4d, 0x5e, 0x6f, 0x7a, 0x8b, 0x9c, 0x0d,
+}
+
+// testTokenID is the UUIDv4 f47ac10b-58cc-4372-a567-0e02b2c3d479. The
+// database keeps its 16 bytes in a binary(16) column.
+var testTokenID = token.ID{
+	0xf4, 0x7a, 0xc1, 0x0b, 0x58, 0xcc, 0x43, 0x72,
+	0xa5, 0x67, 0x0e, 0x02, 0xb2, 0xc3, 0xd4, 0x79,
 }
 
 func Test_DeviceReader_GetMeta(t *testing.T) {
@@ -51,11 +59,12 @@ func Test_DeviceReader_GetMeta(t *testing.T) {
 	identityPub := make([]byte, 32)
 	_, _ = rand.Read(identityPub)
 
-	// One query reads the device and the state of its owner. Each column has
-	// its table name, because both tables have the columns id and state. The
-	// deleted_at condition makes sure that a deleted device is not found.
+	// One query reads the device, the state of its owner, and whether the
+	// token is revoked. Each column has its table name, because both tables
+	// have the columns id and state. The deleted_at condition excludes a
+	// deleted device.
 	selectQuery := strings.Join([]string{
-		"SELECT users.id AS user_id,users.state AS user_state,devices.state,devices.identity_pub",
+		"SELECT EXISTS(SELECT 1 FROM `revoked_tokens` WHERE id = ? AND expires_at > CURRENT_TIMESTAMP(3)) AS token_revoked, users.id AS user_id, users.state AS user_state, devices.state, devices.identity_pub",
 		"FROM `devices`",
 		"INNER JOIN users ON users.id = devices.user_id",
 		"WHERE devices.id = ? AND `devices`.`deleted_at` IS NULL",
@@ -63,6 +72,7 @@ func Test_DeviceReader_GetMeta(t *testing.T) {
 	}, " ")
 	query := fmt.Sprintf("^%s$", regexp.QuoteMeta(selectQuery))
 	columns := []string{
+		"token_revoked",
 		"user_id",
 		"user_state",
 		"state",
@@ -72,16 +82,18 @@ func Test_DeviceReader_GetMeta(t *testing.T) {
 	testCases := map[string]testcase{
 		// The user state and the device state have different values. Thus the
 		// test finds a swap of the two columns.
-		"Success (found)": {
+		"Success (token revoked)": {
 			prepare: func(f *fields) {
 				f.sqlMock.
 					ExpectQuery(query).
 					WithArgs(
+						testTokenID[:],
 						device.ID(21),
 						1,
 					).
 					WillReturnRows(
 						sqlmock.NewRows(columns).AddRow(
+							true,
 							testUserID[:],
 							user.StateActive,
 							device.StateLocked,
@@ -91,10 +103,40 @@ func Test_DeviceReader_GetMeta(t *testing.T) {
 			},
 			deviceID: device.ID(21),
 			expected: &issueticket.DeviceMeta{
-				UserID:      testUserID,
-				UserState:   user.StateActive,
-				State:       device.StateLocked,
-				IdentityPub: identityPub,
+				TokenRevoked: true,
+				UserID:       testUserID,
+				UserState:    user.StateActive,
+				State:        device.StateLocked,
+				IdentityPub:  identityPub,
+			},
+			wantErr: false,
+		},
+		"Success (token not revoked)": {
+			prepare: func(f *fields) {
+				f.sqlMock.
+					ExpectQuery(query).
+					WithArgs(
+						testTokenID[:],
+						device.ID(21),
+						1,
+					).
+					WillReturnRows(
+						sqlmock.NewRows(columns).AddRow(
+							false,
+							testUserID[:],
+							user.StateLocked,
+							device.StateActive,
+							identityPub,
+						),
+					)
+			},
+			deviceID: device.ID(21),
+			expected: &issueticket.DeviceMeta{
+				TokenRevoked: false,
+				UserID:       testUserID,
+				UserState:    user.StateLocked,
+				State:        device.StateActive,
+				IdentityPub:  identityPub,
 			},
 			wantErr: false,
 		},
@@ -103,6 +145,7 @@ func Test_DeviceReader_GetMeta(t *testing.T) {
 				f.sqlMock.
 					ExpectQuery(query).
 					WithArgs(
+						testTokenID[:],
 						device.ID(21),
 						1,
 					).
@@ -117,6 +160,7 @@ func Test_DeviceReader_GetMeta(t *testing.T) {
 				f.sqlMock.
 					ExpectQuery(query).
 					WithArgs(
+						testTokenID[:],
 						device.ID(21),
 						1,
 					).
@@ -154,7 +198,7 @@ func Test_DeviceReader_GetMeta(t *testing.T) {
 			)
 
 			err = db.WithDB(f.ctx, sql.TxSourceReplicas, func(dbCtx context.Context) error {
-				ret, err = reader.GetMeta(dbCtx, tc.deviceID)
+				ret, err = reader.GetMeta(dbCtx, testTokenID, tc.deviceID)
 				return err
 			})
 			if (err != nil) != tc.wantErr {
@@ -340,7 +384,7 @@ func Test_DeviceReader_GetMeta_NoDB(t *testing.T) {
 	t.Parallel()
 
 	reader := NewReader()
-	ret, err := reader.GetMeta(t.Context(), device.ID(21))
+	ret, err := reader.GetMeta(t.Context(), testTokenID, device.ID(21))
 	if !errors.Is(err, sql.ErrExtractDB) {
 		t.Errorf("[datastore] deviceReader.GetMeta error = %v, want %v", err, sql.ErrExtractDB)
 	}

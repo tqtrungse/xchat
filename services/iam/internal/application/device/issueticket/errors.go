@@ -14,4 +14,5 @@ var (
 	ErrDeviceInactive = errors.New("inactive device")
 	ErrInternal       = errors.New("internal error")
 	ErrBusy           = errors.New("retry again")
+	ErrTokenRevoked   = errors.New("token revoked")
 )

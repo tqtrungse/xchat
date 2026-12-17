@@ -22,6 +22,7 @@ import (
 	"xchat/services/iam/internal/adapter/http/rejection"
 	"xchat/services/iam/internal/adapter/http/route/mocks"
 	"xchat/services/iam/internal/application/device/issueticket"
+	"xchat/services/iam/internal/domain/token"
 	"xchat/services/iam/internal/domain/user"
 	"xchat/services/internal/shared/hub"
 
@@ -88,6 +89,12 @@ func TestMapIssueDeviceTicketError(t *testing.T) {
 			err:        issueticket.ErrDeviceNotFound,
 			wantStatus: nethttp.StatusNotFound,
 			wantCode:   "device_not_found",
+		},
+		{
+			name:       "token revoked",
+			err:        issueticket.ErrTokenRevoked,
+			wantStatus: nethttp.StatusUnauthorized,
+			wantCode:   "invalid_token",
 		},
 		{
 			name:       "device inactive",
@@ -210,6 +217,7 @@ func (f *issueDeviceTicketFixture) expectIssueTicket(resp *issueticket.Response,
 	f.usecase.EXPECT().
 		IssueTicket(
 			gomock.Not(gomock.Nil()),
+			testTokenID,
 			testUserID,
 			issueticket.Request{DeviceID: "1234"},
 		).
@@ -332,10 +340,32 @@ func TestIssueDeviceTicketRejectsRequest(t *testing.T) {
 		},
 		{
 			// The token has a valid user ID. Thus only the empty subject rejects
-			// it. The ticket handler does not use the subject, but each handler
-			// shares requireAuthenticatedUser.
+			// it. The ticket handler does not use the subject, but claims.Authenticated
+			// checks the claims of the token.
 			name:       "empty subject",
 			claims:     testTokenWithSubject(testUserIDText, ""),
+			body:       validIssueDeviceTicketBody,
+			wantStatus: nethttp.StatusUnauthorized,
+			wantJSON:   `{"error":"invalid_token","error_description":"failed to verify token"}`,
+			wantRejections: map[rejection.Reason]uint64{
+				rejection.AuthToken: 1,
+			},
+		},
+		{
+			// The token has a valid user ID and subject. Thus only the empty
+			// token ID rejects it.
+			name:       "empty token id",
+			claims:     testTokenWithTokenID(""),
+			body:       validIssueDeviceTicketBody,
+			wantStatus: nethttp.StatusUnauthorized,
+			wantJSON:   `{"error":"invalid_token","error_description":"failed to verify token"}`,
+			wantRejections: map[rejection.Reason]uint64{
+				rejection.AuthToken: 1,
+			},
+		},
+		{
+			name:       "token id is a UUIDv7",
+			claims:     testTokenWithTokenID(testUserIDText),
 			body:       validIssueDeviceTicketBody,
 			wantStatus: nethttp.StatusUnauthorized,
 			wantJSON:   `{"error":"invalid_token","error_description":"failed to verify token"}`,
@@ -433,6 +463,12 @@ func TestIssueDeviceTicketUsecaseErrors(t *testing.T) {
 			wantJSON:   `{"error":"device_not_found","error_description":"device not found"}`,
 		},
 		{
+			name:       "token revoked",
+			err:        issueticket.ErrTokenRevoked,
+			wantStatus: nethttp.StatusUnauthorized,
+			wantJSON:   `{"error":"invalid_token","error_description":"failed to verify token"}`,
+		},
+		{
 			name:       "device inactive",
 			err:        issueticket.ErrDeviceInactive,
 			wantStatus: nethttp.StatusForbidden,
@@ -484,8 +520,8 @@ func TestIssueDeviceTicketUsecaseDeadline(t *testing.T) {
 
 			var usecaseCtx context.Context
 			f.usecase.EXPECT().
-				IssueTicket(gomock.Any(), testUserID, issueticket.Request{DeviceID: "1234"}).
-				DoAndReturn(func(ctx context.Context, _ user.ID, _ issueticket.Request) (*issueticket.Response, error) {
+				IssueTicket(gomock.Any(), testTokenID, testUserID, issueticket.Request{DeviceID: "1234"}).
+				DoAndReturn(func(ctx context.Context, _ token.ID, _ user.ID, _ issueticket.Request) (*issueticket.Response, error) {
 					usecaseCtx = ctx
 					deadline, hasDeadline := ctx.Deadline()
 					require.Equal(t, test.wantDeadline, hasDeadline)

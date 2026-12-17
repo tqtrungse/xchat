@@ -6,8 +6,12 @@
 package route
 
 import (
+	"errors"
 	"fmt"
 	"math"
+	"net/netip"
+	"net/url"
+	"strings"
 	"time"
 
 	"xchat/pkg/config"
@@ -17,6 +21,7 @@ import (
 const (
 	defaultRegisterDeviceTimeout    = 3 * time.Second
 	defaultIssueDeviceTicketTimeout = time.Second
+	defaultLogoutTimeout            = time.Second
 )
 
 // Config holds the settings of the API routes.
@@ -36,6 +41,22 @@ type Config struct {
 	//
 	// Default: 1s
 	IssueDeviceTicketTimeout time.Duration
+
+	// LogoutTimeout is the maximum time that POST /api/logout gives to the use
+	// case. After this time, the client gets 503 and can try again. The value
+	// must be positive and less than the HTTP write timeout, so that the server
+	// can write the error response.
+	//
+	// Default: 1s
+	LogoutTimeout time.Duration
+
+	// LogoutURL is the Auth0 logout URL that POST /api/logout returns to the
+	// client. It must be an absolute URL with the client ID in the client_id
+	// query parameter and the post-logout redirect URL in the returnTo query
+	// parameter. It must use https, or http only for a loopback host.
+	//
+	// Required.
+	LogoutURL string
 
 	// IssueDeviceTicketRateLimitInterval is the time that POST /api/device/ticket
 	// takes to refill one token of a user. Zero or a negative value uses the
@@ -76,6 +97,16 @@ func LoadConfig(loader config.Loader) (Config, error) {
 		}
 
 		c.IssueDeviceTicketTimeout, err = loader.GetDuration("HTTP_ISSUE_DEVICE_TICKET_TIMEOUT")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.LogoutTimeout, err = loader.GetDuration("HTTP_LOGOUT_TIMEOUT")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.LogoutURL, err = loader.GetStringTrimmed("HTTP_SERVER_OIDC_LOGOUT_URL")
 		if err != nil {
 			return Config{}, err
 		}
@@ -146,6 +177,20 @@ func (c *Config) Validate(writeTimeout time.Duration) error {
 		return err
 	}
 
+	err = validateDeadline(
+		"HTTP_LOGOUT_TIMEOUT",
+		c.LogoutTimeout,
+		writeTimeout,
+	)
+	if err != nil {
+		return err
+	}
+
+	err = validateLogoutURL(c.LogoutURL)
+	if err != nil {
+		return err
+	}
+
 	peak := c.IssueDeviceTicketRateLimitPeakUsersPerSecond
 	if peak < 0 {
 		return fmt.Errorf(
@@ -170,6 +215,36 @@ func (c *Config) Validate(writeTimeout time.Duration) error {
 		)
 	}
 	return nil
+}
+
+// validateLogoutURL checks that raw is an absolute Auth0 logout URL with the
+// client ID and the post-logout redirect URL. It allows http only for a
+// loopback host, as request-authentication does for the OIDC URLs.
+func validateLogoutURL(raw string) error {
+	if raw == "" {
+		return errors.New("HTTP_SERVER_OIDC_LOGOUT_URL is required")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("HTTP_SERVER_OIDC_LOGOUT_URL %q is not an absolute URL", raw)
+	}
+	if u.Scheme != "https" && (u.Scheme != "http" || !isLoopbackHost(u.Hostname())) {
+		return errors.New("HTTP_SERVER_OIDC_LOGOUT_URL must use https, or http for a loopback host")
+	}
+	query := u.Query()
+	if query.Get("client_id") == "" || query.Get("returnTo") == "" {
+		return errors.New("HTTP_SERVER_OIDC_LOGOUT_URL must have client_id and returnTo query parameters")
+	}
+	return nil
+}
+
+// isLoopbackHost reports whether host names the local host.
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.IsLoopback()
 }
 
 // validateDeadline checks that deadline is positive and, when the server has a
@@ -198,5 +273,8 @@ func (c *Config) applyDefault() {
 	}
 	if c.IssueDeviceTicketTimeout == 0 {
 		c.IssueDeviceTicketTimeout = defaultIssueDeviceTicketTimeout
+	}
+	if c.LogoutTimeout == 0 {
+		c.LogoutTimeout = defaultLogoutTimeout
 	}
 }

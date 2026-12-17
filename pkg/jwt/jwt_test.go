@@ -223,7 +223,7 @@ func TestVerifyClockSkew(t *testing.T) {
 
 	t.Run("inside leeway", func(t *testing.T) {
 		claims := testClaims(time.Now())
-		claims.ExpiresAt = jwtlib.NewNumericDate(time.Now().Add(-10 * time.Second))
+		claims.ExpiresAt = jwtlib.NewNumericDate(time.Now().Add(-ClockSkew / 2))
 		claims.IssuedAt = jwtlib.NewNumericDate(time.Now().Add(-time.Hour))
 
 		_, err := testAuth.Verify(signTestClaims(t, privateKey, testKeyID, claims))
@@ -232,7 +232,7 @@ func TestVerifyClockSkew(t *testing.T) {
 
 	t.Run("outside leeway", func(t *testing.T) {
 		claims := testClaims(time.Now())
-		claims.ExpiresAt = jwtlib.NewNumericDate(time.Now().Add(-2 * time.Minute))
+		claims.ExpiresAt = jwtlib.NewNumericDate(time.Now().Add(-2 * ClockSkew))
 		claims.IssuedAt = jwtlib.NewNumericDate(time.Now().Add(-time.Hour))
 
 		_, err := testAuth.Verify(signTestClaims(t, privateKey, testKeyID, claims))

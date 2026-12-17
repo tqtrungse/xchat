@@ -1,3 +1,4 @@
 require_relative 'users.schema'
 require_relative 'devices.schema'
+require_relative 'revoked_tokens.schema'
 require_relative 'binary_columns.schema'

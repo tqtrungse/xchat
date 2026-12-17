@@ -10,8 +10,9 @@
 # devices.fk_devices_users refers to users.id. MySQL does not change the type
 # of a column in a foreign key while foreign_key_checks is 1.
 binary_columns = [
-  %w[users id],
-  %w[devices user_id],
+  ['users', 'id', 16],
+  ['devices', 'user_id', 16],
+  ['revoked_tokens', 'id', 16],
 ]
 
 column_type = lambda do |connection, table, column|
@@ -27,14 +28,14 @@ end
 convert_binary_columns = false
 
 execute('SET foreign_key_checks = 0') do |connection|
-  convert_binary_columns = binary_columns.any? do |table, column|
-    column_type.call(connection, table, column) != 'binary(16)'
+  convert_binary_columns = binary_columns.any? do |table, column, size|
+    column_type.call(connection, table, column) != "binary(#{size})"
   end
 end
 
-binary_columns.each do |table, column|
-  execute("ALTER TABLE `#{table}` MODIFY `#{column}` BINARY(16) NOT NULL") do |connection|
-    column_type.call(connection, table, column) != 'binary(16)'
+binary_columns.each do |table, column, size|
+  execute("ALTER TABLE `#{table}` MODIFY `#{column}` BINARY(#{size}) NOT NULL") do |connection|
+    column_type.call(connection, table, column) != "binary(#{size})"
   end
 end
 

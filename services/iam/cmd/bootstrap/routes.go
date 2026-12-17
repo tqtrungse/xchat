@@ -15,10 +15,12 @@ import (
 	"xchat/services/iam/internal/adapter/http/rejection"
 	"xchat/services/iam/internal/adapter/http/route"
 	"xchat/services/iam/internal/application/device/issueticket"
+	"xchat/services/iam/internal/application/device/logout"
 	"xchat/services/iam/internal/application/device/register"
 	"xchat/services/iam/internal/domain/user"
 	"xchat/services/iam/internal/infrastructure/crypto"
 	devicestore "xchat/services/iam/internal/infrastructure/mysql/device"
+	"xchat/services/iam/internal/infrastructure/mysql/revoketoken"
 	userstore "xchat/services/iam/internal/infrastructure/mysql/user"
 
 	"xchat/pkg/config"
@@ -115,11 +117,12 @@ func buildRoutes(
 	// The methods of these types have pointer receivers, so the pointers, and not
 	// the values, implement the ports of the use cases.
 	var (
-		keyDeriver   = crypto.NewX25519()
-		userReader   = userstore.NewReader()
-		userWriter   = userstore.NewWriter()
-		deviceReader = devicestore.NewReader()
-		deviceWriter = devicestore.NewWriter()
+		keyDeriver         = crypto.NewX25519()
+		userReader         = userstore.NewReader()
+		userWriter         = userstore.NewWriter()
+		deviceReader       = devicestore.NewReader()
+		deviceWriter       = devicestore.NewWriter()
+		revokedTokenWriter = revoketoken.NewWriter()
 	)
 
 	registerDeviceUsecase := register.New(
@@ -158,5 +161,18 @@ func buildRoutes(
 		issueTicketRateLimiter,
 	)
 
-	return []iamhttp.Mounter{registerDeviceHandler, issueDeviceTicketHandler}, closeDB, nil
+	logoutUsecase := logout.New(
+		db,
+		logger,
+		&revokedTokenWriter,
+		routeConfig.LogoutURL,
+	)
+	logoutHandler := route.NewLogoutHandler(
+		logoutUsecase,
+		routeConfig.LogoutTimeout,
+		logger,
+		rejections,
+	)
+
+	return []iamhttp.Mounter{registerDeviceHandler, issueDeviceTicketHandler, logoutHandler}, closeDB, nil
 }

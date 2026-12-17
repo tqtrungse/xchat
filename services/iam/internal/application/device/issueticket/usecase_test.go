@@ -19,6 +19,7 @@ import (
 	"xchat/services/iam/internal/application/device/issueticket"
 	issueticketmocks "xchat/services/iam/internal/application/device/issueticket/mocks"
 	"xchat/services/iam/internal/domain/device"
+	"xchat/services/iam/internal/domain/token"
 	"xchat/services/iam/internal/domain/user"
 	"xchat/services/internal/shared/crypto"
 	"xchat/services/internal/shared/hub"
@@ -36,12 +37,25 @@ import (
 const testDeviceID = device.ID(21)
 
 var (
+	// testTokenID is the ID of the access token in the tests.
+	testTokenID = mustParseTokenID("f47ac10b-58cc-4372-a567-0e02b2c3d479")
+
 	// testUserID is the user of the device in the tests.
 	testUserID = mustParseUserID("0193c8a0-6f2e-7a3b-9c4d-5e6f7a8b9c0d")
 
 	// otherUserID is the ID of a user that is not testUserID.
 	otherUserID = mustParseUserID("0193c8a0-6f2e-7a3b-9c4d-5e6f7a8b9c0e")
 )
+
+// mustParseTokenID parses the canonical text form of a UUIDv4. It panics if
+// the text is not valid, because the text is a constant of the test.
+func mustParseTokenID(text string) token.ID {
+	tokenID, err := token.ParseID(text)
+	if err != nil {
+		panic(err)
+	}
+	return tokenID
+}
 
 // mustParseUserID parses the canonical text form of a UUIDv7. It panics if the
 // text is not valid, because the text is a constant of the test.
@@ -110,7 +124,7 @@ func (f *fixture) logs(t *testing.T) string {
 }
 
 // expectRead makes WithDB run the callback at once, and makes GetMeta return
-// deviceMeta and readErr for testDeviceID.
+// deviceMeta and readErr for testTokenID and testDeviceID.
 func (f *fixture) expectRead(deviceMeta *issueticket.DeviceMeta, readErr error) {
 	f.db.EXPECT().
 		WithDB(gomock.Any(), sql.TxSourcePrimary, gomock.Any()).
@@ -118,7 +132,7 @@ func (f *fixture) expectRead(deviceMeta *issueticket.DeviceMeta, readErr error) 
 			return fn(ctx)
 		})
 	f.deviceReader.EXPECT().
-		GetMeta(gomock.Any(), testDeviceID).
+		GetMeta(gomock.Any(), testTokenID, testDeviceID).
 		Return(deviceMeta, readErr)
 }
 
@@ -153,7 +167,7 @@ func TestIssueRejectsInvalidDeviceID(t *testing.T) {
 			// the test.
 			f := newFixture(t, validHub())
 
-			resp, err := f.issuer.IssueTicket(context.Background(), testUserID, issueticket.Request{DeviceID: tc.deviceID})
+			resp, err := f.issuer.IssueTicket(context.Background(), testTokenID, testUserID, issueticket.Request{DeviceID: tc.deviceID})
 			require.ErrorIs(t, err, issueticket.ErrRequestInvalid)
 			require.Nil(t, resp)
 		})
@@ -182,6 +196,29 @@ func TestIssueRejectsDevice(t *testing.T) {
 				IdentityPub: identityPub,
 			},
 			wantErr: issueticket.ErrDeviceNotFound,
+		},
+		{
+			name: "revoked token",
+			deviceMeta: &issueticket.DeviceMeta{
+				TokenRevoked: true,
+				UserID:       testUserID,
+				UserState:    user.StateActive,
+				State:        device.StateActive,
+				IdentityPub:  identityPub,
+			},
+			wantErr: issueticket.ErrTokenRevoked,
+		},
+		{
+			// The token check comes before the device state check.
+			name: "revoked token on a locked device",
+			deviceMeta: &issueticket.DeviceMeta{
+				TokenRevoked: true,
+				UserID:       testUserID,
+				UserState:    user.StateActive,
+				State:        device.StateLocked,
+				IdentityPub:  identityPub,
+			},
+			wantErr: issueticket.ErrTokenRevoked,
 		},
 		{
 			name: "locked device",
@@ -215,7 +252,7 @@ func TestIssueRejectsDevice(t *testing.T) {
 			f := newFixture(t, validHub())
 			f.expectRead(tc.deviceMeta, tc.readErr)
 
-			resp, err := f.issuer.IssueTicket(context.Background(), testUserID, issueticket.Request{DeviceID: "21"})
+			resp, err := f.issuer.IssueTicket(context.Background(), testTokenID, testUserID, issueticket.Request{DeviceID: "21"})
 			require.ErrorIs(t, err, tc.wantErr)
 			require.Nil(t, resp)
 		})
@@ -269,14 +306,14 @@ func TestIssueLogsReadError(t *testing.T) {
 			ctx, cancel := tc.makeCtx()
 			defer cancel()
 
-			resp, err := f.issuer.IssueTicket(ctx, testUserID, issueticket.Request{DeviceID: "21"})
+			resp, err := f.issuer.IssueTicket(ctx, testTokenID, testUserID, issueticket.Request{DeviceID: "21"})
 			require.ErrorIs(t, err, tc.wantErr)
 			require.Nil(t, resp)
 
 			logs := f.logs(t)
 			if tc.wantError {
 				require.Contains(t, logs, `"level":"error"`)
-				require.Contains(t, logs, `"msg":"failed to read device"`)
+				require.Contains(t, logs, `"msg":"failed to read device metadata"`)
 			} else {
 				require.NotContains(t, logs, `"level":"error"`)
 			}
@@ -299,7 +336,7 @@ func TestIssueHidesSignError(t *testing.T) {
 		Sign(gomock.Any()).
 		Return(nil, ticket.ErrTicketInvalid)
 
-	resp, err := f.issuer.IssueTicket(context.Background(), testUserID, issueticket.Request{DeviceID: "21"})
+	resp, err := f.issuer.IssueTicket(context.Background(), testTokenID, testUserID, issueticket.Request{DeviceID: "21"})
 	require.ErrorIs(t, err, issueticket.ErrInternal)
 	require.NotErrorIs(t, err, ticket.ErrTicketInvalid)
 	require.Nil(t, resp)
@@ -331,7 +368,7 @@ func TestIssueSuccess(t *testing.T) {
 		})
 
 	before := time.Now().Unix()
-	resp, err := f.issuer.IssueTicket(context.Background(), testUserID, issueticket.Request{DeviceID: "21"})
+	resp, err := f.issuer.IssueTicket(context.Background(), testTokenID, testUserID, issueticket.Request{DeviceID: "21"})
 	after := time.Now().Unix()
 	require.NoError(t, err)
 	require.NotNil(t, resp)

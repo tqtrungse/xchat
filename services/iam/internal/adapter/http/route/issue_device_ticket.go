@@ -6,14 +6,15 @@
 package route
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strconv"
 	"time"
 
+	"xchat/services/iam/internal/adapter/http/claims"
 	"xchat/services/iam/internal/adapter/http/rejection"
 	"xchat/services/iam/internal/application/device/issueticket"
+	"xchat/services/iam/internal/domain/token"
 	"xchat/services/iam/internal/domain/user"
 
 	"xchat/pkg/httpx"
@@ -29,16 +30,6 @@ import (
 // maxIssueDeviceTicketBodyBytes limits the request body. A valid request has
 // one device ID, so it takes less than 100 bytes.
 const maxIssueDeviceTicketBodyBytes = 1 << 10
-
-// DeviceTicketIssuer is the use case that the handler of POST /api/device/ticket
-// calls. *issueticket.Usecase implements it.
-type DeviceTicketIssuer interface {
-	IssueTicket(
-		ctx context.Context,
-		userID user.ID,
-		req issueticket.Request,
-	) (*issueticket.Response, error)
-}
 
 // IssueDeviceTicketHandler handles POST /api/device/ticket. It issues a ticket
 // for a device of the user in the token. The device sends the ticket to the hub
@@ -101,8 +92,21 @@ func (h *IssueDeviceTicketHandler) allowTicketRequest(c *gin.Context, userID use
 }
 
 func (h *IssueDeviceTicketHandler) handle(c *gin.Context) {
-	userID, _, authenticated := requireAuthenticatedUser(c, h.rejections)
+	authClaims, authenticated := claims.Authenticated(c)
 	if !authenticated {
+		rejectInvalidToken(c, h.rejections)
+		return
+	}
+
+	tokenID, err := token.ParseID(authClaims.Extension.TokenID)
+	if err != nil {
+		rejectInvalidToken(c, h.rejections)
+		return
+	}
+
+	userID, err := user.ParseID(authClaims.Extension.UserID)
+	if err != nil {
+		rejectInvalidToken(c, h.rejections)
 		return
 	}
 
@@ -118,7 +122,7 @@ func (h *IssueDeviceTicketHandler) handle(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context(), h.timeout)
 	defer cancel()
 
-	resp, err := h.usecase.IssueTicket(ctx, userID, req)
+	resp, err := h.usecase.IssueTicket(ctx, tokenID, userID, req)
 	if err != nil {
 		respondUsecaseFailure(
 			c,
@@ -181,6 +185,13 @@ func mapIssueDeviceTicketError(err error) usecaseFailure {
 			status:      http.StatusNotFound,
 			code:        "device_not_found",
 			description: issueticket.ErrDeviceNotFound.Error(),
+		}
+
+	case errors.Is(err, issueticket.ErrTokenRevoked):
+		return usecaseFailure{
+			status:      http.StatusUnauthorized,
+			code:        "invalid_token",
+			description: "failed to verify token",
 		}
 
 	case errors.Is(err, issueticket.ErrDeviceInactive):

@@ -22,6 +22,7 @@ pkg/                 one Go module for each folder:
   pool/              module xchat/pkg/pool: generic pools
   reject/            module xchat/pkg/reject
   secret/            module xchat/pkg/secret: AWS Secrets Manager client
+  uuidx/             module xchat/pkg/uuidx: parse a UUID by version, binary(16) values
 services/
   iam/               module xchat/services/iam
     cmd/             main package, bootstrap, and the .template.env file
@@ -64,6 +65,7 @@ The behavior of IAM is in `services/iam/openspec/specs`:
 | `device-registration`    | `POST /api/device/register`                                 |
 | `password-credential`    | Client derivation of the credential, test vectors, storage |
 | `device-ticket`          | `POST /api/device/ticket` and the ticket format             |
+| `logout`                 | `POST /api/logout` and the Auth0 logout handoff             |
 | `service-runtime`        | Configuration, health probes, limits, and shutdown          |
 
 Run `openspec list --specs` or `openspec show <spec>` from `services/iam`. A

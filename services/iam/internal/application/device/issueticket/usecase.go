@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"xchat/services/iam/internal/domain/device"
+	"xchat/services/iam/internal/domain/token"
 	"xchat/services/iam/internal/domain/user"
 	"xchat/services/internal/shared/hub"
 	"xchat/services/internal/shared/ticket"
@@ -66,6 +67,7 @@ func New(
 // of the device ends. It returns ErrInternal for any other failure.
 func (u *Usecase) IssueTicket(
 	ctx context.Context,
+	tokenID token.ID,
 	userID user.ID,
 	req Request,
 ) (*Response, error) {
@@ -76,7 +78,7 @@ func (u *Usecase) IssueTicket(
 
 	var deviceMeta *DeviceMeta
 	err = u.db.WithDB(ctx, sql.TxSourcePrimary, func(dbCtx context.Context) error {
-		deviceMeta, err = u.deviceReader.GetMeta(dbCtx, device.ID(id))
+		deviceMeta, err = u.deviceReader.GetMeta(dbCtx, tokenID, device.ID(id))
 		return err
 	})
 	if err != nil {
@@ -86,14 +88,18 @@ func (u *Usecase) IssueTicket(
 			return nil, ErrBusy
 		}
 		if errors.Is(ctx.Err(), context.Canceled) {
-			u.logger.Debug("failed to read device", zap.Error(err), zap.Uint64("id", id))
+			u.logger.Debug("failed to read device metadata", zap.Error(err), zap.Uint64("id", id))
 		} else {
-			u.logger.Error("failed to read device", zap.Error(err), zap.Uint64("id", id))
+			u.logger.Error("failed to read device metadata", zap.Error(err), zap.Uint64("id", id))
 		}
 		return nil, ErrInternal
 	}
+
 	if deviceMeta == nil || deviceMeta.UserID != userID {
 		return nil, ErrDeviceNotFound
+	}
+	if deviceMeta.TokenRevoked {
+		return nil, ErrTokenRevoked
 	}
 	if deviceMeta.UserState != user.StateActive || deviceMeta.State != device.StateActive {
 		return nil, ErrDeviceInactive

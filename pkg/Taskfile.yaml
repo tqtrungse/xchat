@@ -17,6 +17,7 @@ vars:
     - ratelimit
     - reject
     - secret
+    - uuidx
   # MODULES selects the modules for each task that loops over the modules. It
   # is a space-separated list, for example MODULES="jwt log". The affected task
   # of the root sets it. Default: all modules.

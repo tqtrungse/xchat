@@ -16,6 +16,7 @@ use (
 	./pkg/ratelimit
 	./pkg/reject
 	./pkg/secret
+	./pkg/uuidx
 	./services/iam
 	./services/internal/shared
 )

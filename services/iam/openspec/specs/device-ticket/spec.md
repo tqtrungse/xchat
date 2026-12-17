@@ -56,6 +56,37 @@ SHALL give the same response.
 - **WHEN** the device is deleted
 - **THEN** IAM answers 404 `device_not_found`
 
+### Requirement: Revoked token
+IAM SHALL reject a ticket request with 401 `invalid_token` and the description
+`failed to verify token` when `revoked_tokens` has a row for the token ID with
+`expires_at` later than the current database time. IAM SHALL NOT sign a ticket
+for a revoked token. IAM SHALL NOT reject the request when the row has
+`expires_at` not later than the current database time.
+
+#### Scenario: Token ID in revoked_tokens
+- **WHEN** a client asks for a ticket with a valid, unexpired token whose
+  `ext.token_id` has a row in `revoked_tokens` with `expires_at` later than the
+  current database time
+- **THEN** IAM answers 401 `invalid_token` with the description `failed to verify token`
+- **AND** IAM does not sign a ticket
+
+#### Scenario: Expired revocation row
+- **WHEN** the device and the user are active, and the row for the token ID has
+  `expires_at` not later than the current database time
+- **THEN** IAM issues the ticket
+
+#### Scenario: Revoked token on a locked device
+- **WHEN** the token is revoked and the device or its user is locked
+- **THEN** IAM answers 401 `invalid_token`, not 403 `device_inactive`
+
+#### Scenario: Revoked token with a device of another user
+- **WHEN** the token is revoked and the device belongs to another user
+- **THEN** IAM answers 404 `device_not_found`
+
+#### Scenario: Revoked token with an invalid device ID
+- **WHEN** the token is revoked and `device_id` is not a nonzero unsigned 64-bit integer
+- **THEN** IAM answers 400 `invalid_request`
+
 ### Requirement: Active user and device
 IAM SHALL issue a ticket only if the user and the device are both active.
 

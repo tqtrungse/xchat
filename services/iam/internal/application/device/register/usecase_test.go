@@ -482,9 +482,10 @@ type registerFixture struct {
 	logPath   string
 }
 
-// newRegisterFixture makes a Usecase with mocks. The transaction and
-// WithDB mocks run the callback immediately. The fixture records each user and
-// device that the use case writes.
+// newRegisterFixture makes a Usecase with mocks. The WithDB mock expects the
+// replica source of the first user read, and the Transaction mock expects the
+// primary source of the writes. Both run the callback immediately. The fixture
+// records each user and device that the use case writes.
 func newRegisterFixture(t *testing.T, userWriterErr, deviceWriterErr error) *registerFixture {
 	t.Helper()
 
@@ -507,7 +508,7 @@ func newRegisterFixture(t *testing.T, userWriterErr, deviceWriterErr error) *reg
 	db := sqlmocks.NewMockDB(ctrl)
 	db.
 		EXPECT().
-		WithDB(gomock.Any(), sql.TxSourcePrimary, gomock.Any()).
+		WithDB(gomock.Any(), sql.TxSourceReplicas, gomock.Any()).
 		DoAndReturn(func(ctx context.Context, _ sql.TxSource, fn func(context.Context) error) error {
 			return fn(ctx)
 		}).

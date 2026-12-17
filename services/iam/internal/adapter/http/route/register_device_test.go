@@ -456,6 +456,28 @@ func TestRegisterDeviceRejectsRequest(t *testing.T) {
 			},
 		},
 		{
+			// The token has a valid user ID and subject. Thus, only the empty
+			// token ID rejects it.
+			name:       "empty token id",
+			claims:     testTokenWithTokenID(""),
+			body:       validRegisterDeviceBody,
+			wantStatus: nethttp.StatusUnauthorized,
+			wantJSON:   `{"error":"invalid_token","error_description":"failed to verify token"}`,
+			wantRejections: map[rejection.Reason]uint64{
+				rejection.AuthToken: 1,
+			},
+		},
+		{
+			name:       "token id is a UUIDv7",
+			claims:     testTokenWithTokenID(testUserIDText),
+			body:       validRegisterDeviceBody,
+			wantStatus: nethttp.StatusUnauthorized,
+			wantJSON:   `{"error":"invalid_token","error_description":"failed to verify token"}`,
+			wantRejections: map[rejection.Reason]uint64{
+				rejection.AuthToken: 1,
+			},
+		},
+		{
 			name:       "user id is not a UUID",
 			claims:     testToken("auth0|42"),
 			body:       validRegisterDeviceBody,

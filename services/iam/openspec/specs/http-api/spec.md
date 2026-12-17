@@ -30,7 +30,7 @@ directly. IAM SHALL log at start whether it serves TLS.
 ### Requirement: Authenticated API prefix
 IAM SHALL put each business route under `/api` and SHALL authenticate each request
 under `/api` as `request-authentication` defines. The routes are
-`POST /api/device/register` and `POST /api/device/ticket`.
+`POST /api/device/register`, `POST /api/device/ticket`, and `POST /api/logout`.
 
 #### Scenario: Unknown route
 - **WHEN** a client calls a path that has no route
@@ -70,7 +70,7 @@ new try of the same request can succeed. This covers a lock conflict in the
 database and the end of the deadline of the use case.
 
 #### Scenario: Use case deadline
-- **WHEN** the use case does not finish before `HTTP_REGISTER_DEVICE_TIMEOUT` (default 3s) or `HTTP_ISSUE_DEVICE_TICKET_TIMEOUT` (default 1s)
+- **WHEN** the use case does not finish before `HTTP_REGISTER_DEVICE_TIMEOUT` (default 3s), `HTTP_ISSUE_DEVICE_TICKET_TIMEOUT` (default 1s), or `HTTP_LOGOUT_TIMEOUT` (default 1s)
 - **THEN** IAM answers 503 `busy` with `Retry-After: 1`
 
 ### Requirement: No caching

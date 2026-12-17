@@ -127,6 +127,9 @@ func TestBuildRoutesFailsBeforeOpeningTheDatabase(t *testing.T) {
 		"PASSWORD_PEPPER_CURRENT":   "1",
 		"PASSWORD_PEPPER_SECRET_ID": testPasswordPepperSecretID,
 	}
+	logoutConfig := map[string]string{
+		"HTTP_SERVER_OIDC_LOGOUT_URL": "https://auth.example.com/v2/logout?client_id=client-1&returnTo=https%3A%2F%2Fapp.example.com",
+	}
 
 	merge := func(parts ...map[string]string) map[string]string {
 		merged := map[string]string{}
@@ -238,10 +241,21 @@ func TestBuildRoutesFailsBeforeOpeningTheDatabase(t *testing.T) {
 			wantErr: "HTTP_REGISTER_DEVICE_TIMEOUT is 3s, but it must be less than HTTP_WRITE_TIMEOUT, 2s",
 		},
 		{
+			name: "missing logout URL",
+			values: merge(database, machine, ticketSigning, passwordPeppers, map[string]string{
+				"HUB_NOISE_DESCRIPTOR_FILE": writeHubDescriptor(t),
+			}),
+			secrets: map[string]string{
+				testTicketSigningSecretID:  validTicketSigningKeys,
+				testPasswordPepperSecretID: validPasswordPeppers,
+			},
+			wantErr: "HTTP_SERVER_OIDC_LOGOUT_URL is required",
+		},
+		{
 			// 10 users per second for the default interval of 5s need 50
 			// entries.
 			name: "rate limit table too small for the peak",
-			values: merge(database, machine, ticketSigning, passwordPeppers, map[string]string{
+			values: merge(database, machine, ticketSigning, passwordPeppers, logoutConfig, map[string]string{
 				"HUB_NOISE_DESCRIPTOR_FILE":                                 writeHubDescriptor(t),
 				"HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_MAX_ENTRIES":           "49",
 				"HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_PEAK_USERS_PER_SECOND": "10",

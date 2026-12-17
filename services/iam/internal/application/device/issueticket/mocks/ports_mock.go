@@ -14,6 +14,7 @@ import (
 	reflect "reflect"
 	issueticket "xchat/services/iam/internal/application/device/issueticket"
 	device "xchat/services/iam/internal/domain/device"
+	token "xchat/services/iam/internal/domain/token"
 	ticket "xchat/services/internal/shared/ticket"
 
 	gomock "go.uber.org/mock/gomock"
@@ -44,18 +45,18 @@ func (m *MockDeviceReader) EXPECT() *MockDeviceReaderMockRecorder {
 }
 
 // GetMeta mocks base method.
-func (m *MockDeviceReader) GetMeta(dbCtx context.Context, deviceID device.ID) (*issueticket.DeviceMeta, error) {
+func (m *MockDeviceReader) GetMeta(dbCtx context.Context, tokenID token.ID, deviceID device.ID) (*issueticket.DeviceMeta, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetMeta", dbCtx, deviceID)
+	ret := m.ctrl.Call(m, "GetMeta", dbCtx, tokenID, deviceID)
 	ret0, _ := ret[0].(*issueticket.DeviceMeta)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // GetMeta indicates an expected call of GetMeta.
-func (mr *MockDeviceReaderMockRecorder) GetMeta(dbCtx, deviceID any) *gomock.Call {
+func (mr *MockDeviceReaderMockRecorder) GetMeta(dbCtx, tokenID, deviceID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetMeta", reflect.TypeOf((*MockDeviceReader)(nil).GetMeta), dbCtx, deviceID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetMeta", reflect.TypeOf((*MockDeviceReader)(nil).GetMeta), dbCtx, tokenID, deviceID)
 }
 
 // MockTicketSigner is a mock of TicketSigner interface.

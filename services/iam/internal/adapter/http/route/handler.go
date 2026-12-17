@@ -27,23 +27,14 @@ import (
 	"go.uber.org/zap"
 )
 
-// requireAuthenticatedUser gives the ID of the user in the claims that the
-// authentication middleware attached to the request.
-//
-// If the claims are missing or the user ID is not valid, requireAuthenticatedUser
-// records the rejection, writes the 401 response, and returns false. The caller
-// must stop.
-func requireAuthenticatedUser(
+// rejectInvalidToken records a token rejection and writes the 401 response. The
+// caller must stop.
+func rejectInvalidToken(
 	c *gin.Context,
 	rejections *reject.Stats[rejection.Reason],
-) (user.ID, string, bool) {
-	userID, userExternalID, authenticated := claims.AuthenticatedUserID(c)
-	if !authenticated {
-		rejections.Record(rejection.AuthToken, httpx.ErrAuthVerify)
-		httpx.RespondInvalidToken(c)
-		return user.ID{}, "", false
-	}
-	return userID, userExternalID, true
+) {
+	rejections.Record(rejection.AuthToken, httpx.ErrAuthVerify)
+	httpx.RespondInvalidToken(c)
 }
 
 // requirePhoneHash gives the phone hash in the claims that the authentication

@@ -16,6 +16,7 @@ require (
 	xchat/pkg/ratelimit v0.0.0
 	xchat/pkg/reject v0.0.0
 	xchat/pkg/secret v0.0.0
+	xchat/pkg/uuidx v0.0.0
 	xchat/services/internal/shared v0.0.0
 )
 
@@ -35,6 +36,7 @@ replace (
 	xchat/pkg/ratelimit => ../../pkg/ratelimit
 	xchat/pkg/reject => ../../pkg/reject
 	xchat/pkg/secret => ../../pkg/secret
+	xchat/pkg/uuidx => ../../pkg/uuidx
 	xchat/services/internal/shared => ../internal/shared
 )
 
@@ -48,7 +50,7 @@ require (
 	github.com/stretchr/testify v1.12.1
 	go.uber.org/mock v0.6.0
 	go.uber.org/zap v1.28.0
-	gorm.io/gorm v1.31.2
+	gorm.io/gorm v1.31.3-0.20260914162115-b3d3bf219f02
 )
 
 require (

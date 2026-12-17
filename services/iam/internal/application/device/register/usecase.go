@@ -198,7 +198,7 @@ func (u *Usecase) getUser(
 	var storedUser *user.Info
 	var err error
 
-	err = u.db.WithDB(ctx, sql.TxSourcePrimary, func(dbCtx context.Context) error {
+	err = u.db.WithDB(ctx, sql.TxSourceReplicas, func(dbCtx context.Context) error {
 		storedUser, err = u.userReader.Get(dbCtx, identity.UserID, false)
 		return err
 	})

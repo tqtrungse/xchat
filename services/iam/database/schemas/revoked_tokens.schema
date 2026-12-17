@@ -1,0 +1,11 @@
+create_table   :revoked_tokens,
+    options:   'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4',
+    collation: 'utf8mb4_0900_as_ci',
+    force:     :cascade,
+    id:        { type: :binary, limit: 16 } do |t|
+
+    t.datetime :expires_at, precision: 3, null: false
+    t.datetime :created_at, precision: 3, null: false, default: -> { 'CURRENT_TIMESTAMP(3)' }
+
+    t.index ['expires_at'], name: 'index_revoked_tokens_on_expires_at'
+end

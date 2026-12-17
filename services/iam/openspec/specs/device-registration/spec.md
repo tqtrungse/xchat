@@ -155,3 +155,34 @@ IAM SHALL make each device ID with its Snowflake generator. The ID is a nonzero
 #### Scenario: JavaScript client
 - **WHEN** a JavaScript client reads `device_id`
 - **THEN** it reads a string, so no precision is lost above 2^53
+
+### Requirement: Token revocation is not checked
+IAM SHALL NOT check `revoked_tokens` for `POST /api/device/register`. IAM SHALL
+handle a valid access token as usual even when `ext.token_id` has a row in
+`revoked_tokens`. The request SHALL still pass `request-authentication`, which
+requires a valid `ext.token_id`.
+
+#### Scenario: Token ID in revoked_tokens
+- **WHEN** a client calls `POST /api/device/register` with a verified, unexpired
+  token whose `ext.token_id` has a row in `revoked_tokens`
+- **THEN** IAM does not reject the request because of the row
+- **AND** IAM answers as the register requirements define for the request fields
+  and the stored user and device
+
+### Requirement: Client contract during registration
+The client SHALL NOT show a logout action while the device registration flow runs.
+The flow SHALL end when registration succeeds, registration fails, or the access
+token expires. The client SHALL NOT call `POST /api/logout` during this flow.
+
+#### Scenario: Registration succeeds
+- **WHEN** the client receives 201 from `POST /api/device/register`
+- **THEN** the registration flow ends, and the client shows no logout action before
+  that answer
+
+#### Scenario: Registration fails
+- **WHEN** the client receives an error from `POST /api/device/register`
+- **THEN** the registration flow ends with that error
+
+#### Scenario: Token expires
+- **WHEN** the access token expires during the registration flow
+- **THEN** the registration flow ends without a logout call
