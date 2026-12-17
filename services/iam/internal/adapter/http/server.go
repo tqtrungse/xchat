@@ -56,11 +56,14 @@ type Server struct {
 	// bearerRealm is the realm that the authentication middleware attaches to
 	// each request of the /api group.
 	bearerRealm string
+	// inFlight limits the /api requests that run at the same time. It is nil
+	// when the config disables the limit.
+	inFlight *inFlightLimit
 }
 
 // NewServer makes a Server from config and mounts each route on the
-// authenticated /api group. NewServer returns an error if a required field is
-// empty, if the logger is nil, if the rejection stats are nil, if a route is
+// authenticated /api group. NewServer returns an error if the config is not
+// valid, if the logger is nil, if the rejection stats are nil, if a route is
 // nil, or if the OIDC provider settings are not valid.
 func NewServer(
 	ctx context.Context,
@@ -69,6 +72,9 @@ func NewServer(
 	rejections *reject.Stats[rejection.Reason],
 	routes ...Mounter,
 ) (*Server, error) {
+	// Check the values that the server uses. A zero timeout gets its default
+	// first.
+	config.applyDefault()
 	err := config.validate()
 	if err != nil {
 		return nil, err
@@ -165,6 +171,13 @@ func buildServer(
 		c.Status(http.StatusNoContent)
 	})
 	s.api = s.engine.Group("/api")
+	// The request takes a slot before the token check, so that a refused
+	// request uses no CPU for the token check. The health probes are not in
+	// this group, so they answer also under an overload.
+	if config.MaxInFlightRequests > 0 {
+		s.inFlight = newInFlightLimit(config.MaxInFlightRequests, config.InFlightWait)
+		s.api.Use(s.limitInFlight)
+	}
 	s.api.Use(s.authenticate)
 	for _, route := range routes {
 		route.Mount(s.api)

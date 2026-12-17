@@ -96,15 +96,26 @@ mysql_questions() {
     awk '{ print $2 }'
 }
 
-# attack runs one step in the vegeta container. vegeta report reads the raw
-# results through the pipe, so only the small JSON report leaves the container.
+# attack runs one step in the vegeta container and prints the JSON report of
+# all requests. Only the small JSON reports leave the container. With a fourth
+# argument, a path under DATA_DIR, attack also writes there the report of the
+# 2xx responses. The raw results stay in the container until the step ends, so
+# that the second report does not use CPU during the attack.
 attack() {
-  local rate="$1" duration="$2" keepalive="$3"
+  local rate="$1" duration="$2" keepalive="$3" success_report="${4:-}"
+  local split_report=""
+  if [[ -n "$success_report" ]]; then
+    split_report="vegeta encode -to json < /tmp/results.bin |
+      grep '\"code\":2[0-9][0-9],' |
+      vegeta report -type=json > '/data/$success_report'"
+  fi
   "${COMPOSE[@]}" run --rm -T --name loadtest-vegeta tools sh -c "
     vegeta attack -format=json -targets=/data/$TARGETS_FILE \
       -rate=$rate -duration=$duration -keepalive=$keepalive \
       -http2=false -insecure -timeout=10s -max-body=0 |
-    vegeta report -type=json"
+    tee /tmp/results.bin |
+    vegeta report -type=json
+    $split_report"
 }
 
 cmd_up() {
@@ -176,7 +187,8 @@ cmd_scenario() {
   for rate in "${RATES[@]}"; do
     echo "Step: $rate req/s for $DURATION" >&2
     questions_before="$(mysql_questions)"
-    attack "$rate" "$DURATION" "$keepalive" > "$result_dir/step-$rate.json"
+    attack "$rate" "$DURATION" "$keepalive" "${result_dir#"$DATA_DIR"/}/step-$rate-2xx.json" \
+      > "$result_dir/step-$rate.json"
     questions_after="$(mysql_questions)"
     echo "$rate,$((questions_after - questions_before))" >> "$result_dir/steps.csv"
 

@@ -35,17 +35,19 @@ func requiredLoaderWithoutTLS() *viper.Viper {
 
 func TestConfigLoadDefaults(t *testing.T) {
 	want := Config{
-		Addr:              ":8443",
-		CertFile:          "cert.pem",
-		KeyFile:           "key.pem",
-		OIDCIssuer:        "https://issuer.example",
-		OIDCAudience:      "xchat",
-		OIDCJWKSURL:       "https://issuer.example/.well-known/jwks.json",
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       75 * time.Second,
-		MaxHeaderBytes:    16384,
+		Addr:                ":8443",
+		CertFile:            "cert.pem",
+		KeyFile:             "key.pem",
+		OIDCIssuer:          "https://issuer.example",
+		OIDCAudience:        "xchat",
+		OIDCJWKSURL:         "https://issuer.example/.well-known/jwks.json",
+		ReadHeaderTimeout:   5 * time.Second,
+		ReadTimeout:         10 * time.Second,
+		WriteTimeout:        30 * time.Second,
+		IdleTimeout:         75 * time.Second,
+		MaxHeaderBytes:      16384,
+		MaxInFlightRequests: 256,
+		InFlightWait:        10 * time.Millisecond,
 	}
 
 	t.Run("unset keys", func(t *testing.T) {
@@ -269,6 +271,79 @@ func TestConfigLoadTimeouts(t *testing.T) {
 	}
 }
 
+func TestConfigLoadInFlightLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		maxRequests  any
+		wait         any
+		writeTimeout any
+		wantMax      int
+		wantWait     time.Duration
+		wantErr      string
+	}{
+		{
+			name:        "zero uses default",
+			maxRequests: 0,
+			wait:        "0s",
+			wantMax:     256,
+			wantWait:    10 * time.Millisecond,
+		},
+		{
+			name:        "custom",
+			maxRequests: 512,
+			wait:        "25ms",
+			wantMax:     512,
+			wantWait:    25 * time.Millisecond,
+		},
+		{
+			name:        "negative disables",
+			maxRequests: -1,
+			wait:        "-1ms",
+			wantMax:     -1,
+			wantWait:    -time.Millisecond,
+		},
+		{
+			name:         "wait equal to the write timeout",
+			maxRequests:  256,
+			wait:         "2s",
+			writeTimeout: "2s",
+			wantErr:      "HTTP_IN_FLIGHT_WAIT (2s) must be less than HTTP_WRITE_TIMEOUT (2s)",
+		},
+		{
+			name:        "wait longer than the default write timeout",
+			maxRequests: 256,
+			wait:        "31s",
+			wantErr:     "HTTP_IN_FLIGHT_WAIT (31s) must be less than HTTP_WRITE_TIMEOUT (30s)",
+		},
+		{
+			name:         "write timeout disabled",
+			maxRequests:  256,
+			wait:         "1m",
+			writeTimeout: "-1s",
+			wantMax:      256,
+			wantWait:     time.Minute,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := requiredLoader()
+			l.Set("HTTP_MAX_IN_FLIGHT_REQUESTS", tc.maxRequests)
+			l.Set("HTTP_IN_FLIGHT_WAIT", tc.wait)
+			if tc.writeTimeout != nil {
+				l.Set("HTTP_WRITE_TIMEOUT", tc.writeTimeout)
+			}
+
+			got, err := LoadConfig(config.NewViperLoader(l))
+			if len(tc.wantErr) > 0 {
+				require.EqualError(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.wantMax, got.MaxInFlightRequests)
+			require.Equal(t, tc.wantWait, got.InFlightWait)
+		})
+	}
+}
+
 func TestConfigLoadPreservesExplicitMaxHeaderBytes(t *testing.T) {
 	l := requiredLoader()
 	l.Set("HTTP_MAX_HEADER_BYTES", 32768)
@@ -335,12 +410,16 @@ func TestConfigLoadRejectsWrongType(t *testing.T) {
 
 func TestConfigApplyDefaultKeepsNegativeTimeouts(t *testing.T) {
 	got := Config{
-		ReadHeaderTimeout: -1,
-		IdleTimeout:       -1,
+		ReadHeaderTimeout:   -1,
+		IdleTimeout:         -1,
+		MaxInFlightRequests: -1,
+		InFlightWait:        -1,
 	}
 	got.applyDefault()
 	require.EqualValues(t, -1, got.ReadHeaderTimeout)
 	require.EqualValues(t, -1, got.IdleTimeout)
+	require.Equal(t, -1, got.MaxInFlightRequests)
+	require.EqualValues(t, -1, got.InFlightWait)
 	require.Equal(t, 10*time.Second, got.ReadTimeout)
 	require.Equal(t, 30*time.Second, got.WriteTimeout)
 	require.Equal(t, 16384, got.MaxHeaderBytes)

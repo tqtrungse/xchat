@@ -18,6 +18,9 @@ const (
 	// is a server problem, not a user quota, so it has its own label: an alert
 	// must not mix it with RateLimit.
 	RateLimitCapacity
+	// InFlightLimit counts requests that found no free slot of the server in
+	// time. It shows an overload of the instance, not a fault of the client.
+	InFlightLimit
 
 	numReasons
 )
@@ -29,6 +32,7 @@ var names = [numReasons]string{
 	ResponseWrite:     "iam_response_write",
 	RateLimit:         "iam_rate_limit",
 	RateLimitCapacity: "iam_rate_limit_capacity",
+	InFlightLimit:     "iam_in_flight_limit",
 }
 
 // Names returns the stable labels indexed by Reason. The slice shares its array

@@ -30,7 +30,10 @@ task loadtest:down          # or loadtest:clean to remove the database and .data
 ```
 
 Each run writes `.data/results/<time>-<scenario>/summary.md`, the vegeta
-report of each step, and the CPU samples of each container.
+report of each step, and the CPU samples of each container. The columns
+`2xx p50` and `2xx p99` come from a second report with only the 2xx responses
+(`step-<rate>-2xx.json`). Above the capacity of IAM, the fast 503 responses of
+the in-flight limit make the latency of all responses look lower.
 
 ## Scenarios
 
@@ -65,7 +68,10 @@ report of each step, and the CPU samples of each container.
 Each scenario starts a new IAM process, sends 10 s of warm-up, and then sends
 the steps 1k, 2k, 5k, 10k, 20k, 30k, and 40k req/s for 45 s each. It stops
 after the first step with less than 95% success. Set `LOADTEST_RATES` and
-`LOADTEST_DURATION` to change the steps.
+`LOADTEST_DURATION` to change the steps. Above the capacity of IAM, the
+in-flight limit gives 503 to the extra requests, so the success falls below 95%
+while IAM still serves its capacity. To measure an overload, run each rate
+alone, for example `LOADTEST_RATES=30000`.
 
 ## Parts of the stack
 

@@ -114,6 +114,8 @@ func Run(ctx, abort context.Context, env config.Env) (retErr error) {
 		zap.String("address", httpConfig.Addr),
 		zap.Bool("tls", httpConfig.TLSEnabled()),
 		zap.Int("trusted_proxies", len(httpConfig.TrustedProxies)),
+		zap.Int("max_in_flight_requests", httpConfig.MaxInFlightRequests),
+		zap.Duration("in_flight_wait", httpConfig.InFlightWait),
 	)
 	syncLogger(logger)
 

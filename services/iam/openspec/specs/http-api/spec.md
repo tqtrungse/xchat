@@ -67,10 +67,15 @@ standard base64.
 ### Requirement: Temporary failures
 IAM SHALL answer 503 with the error `busy` and the header `Retry-After: 1` when a
 new try of the same request can succeed. This covers a lock conflict in the
-database and the end of the deadline of the use case.
+database, the end of the deadline of the use case, and a server that has no free
+slot for the request (see `service-runtime`, Concurrent request limit).
 
 #### Scenario: Use case deadline
 - **WHEN** the use case does not finish before `HTTP_REGISTER_DEVICE_TIMEOUT` (default 3s), `HTTP_ISSUE_DEVICE_TICKET_TIMEOUT` (default 1s), or `HTTP_LOGOUT_TIMEOUT` (default 1s)
+- **THEN** IAM answers 503 `busy` with `Retry-After: 1`
+
+#### Scenario: No free slot
+- **WHEN** `HTTP_MAX_IN_FLIGHT_REQUESTS` requests run, and none ends within `HTTP_IN_FLIGHT_WAIT`
 - **THEN** IAM answers 503 `busy` with `Retry-After: 1`
 
 ### Requirement: No caching

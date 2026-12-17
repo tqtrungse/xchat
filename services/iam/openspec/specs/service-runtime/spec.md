@@ -100,6 +100,56 @@ ALB and of an NGINX upstream.
 - **WHEN** a use case deadline is not positive or is not less than the write timeout
 - **THEN** IAM does not start
 
+### Requirement: Concurrent request limit
+IAM SHALL let at most `HTTP_MAX_IN_FLIGHT_REQUESTS` requests under `/api` run at
+the same time. Each request SHALL take a slot before IAM checks its token, and
+SHALL give it back after the response. A request that finds no free slot SHALL
+wait up to `HTTP_IN_FLIGHT_WAIT` for one. Then IAM SHALL answer 503 `busy` with
+`Retry-After: 1`, count the rejection as `iam_in_flight_limit`, and not check
+the token. The health probes SHALL NOT take a slot.
+
+#### Scenario: Free slot
+- **WHEN** fewer than `HTTP_MAX_IN_FLIGHT_REQUESTS` requests run
+- **THEN** IAM handles the new request without a wait
+
+#### Scenario: Slot comes free during the wait
+- **WHEN** all slots are taken, and a request ends within `HTTP_IN_FLIGHT_WAIT`
+- **THEN** the waiting request takes the free slot and IAM handles it
+
+#### Scenario: No slot within the wait
+- **WHEN** all slots are taken for longer than `HTTP_IN_FLIGHT_WAIT`
+- **THEN** IAM answers 503 `busy` with `Retry-After: 1` and counts `iam_in_flight_limit`
+- **AND** IAM does not verify the token
+
+#### Scenario: Client leaves during the wait
+- **WHEN** the client closes the connection while its request waits for a slot
+- **THEN** IAM stops the wait, does not handle the request, and does not count a rejection
+
+#### Scenario: Health probes under load
+- **WHEN** all slots are taken and the load balancer calls `GET /readyz`
+- **THEN** IAM answers the probe as `Health probes` defines
+
+### Requirement: Concurrent request limit settings
+`HTTP_MAX_IN_FLIGHT_REQUESTS` SHALL be 256 by default, and a negative value
+SHALL disable the limit. `HTTP_IN_FLIGHT_WAIT` SHALL be 10ms by default, a
+negative value SHALL disable the wait, and a positive value SHALL be less than a
+positive write timeout. The default fits 4 CPUs: 256 ticket requests, at about
+150 µs of CPU each, finish in about 10ms. Without a limit, an overload gives
+each request a smaller share of the CPU, the requests pass their deadline, and
+the throughput falls.
+
+#### Scenario: Limit disabled
+- **WHEN** `HTTP_MAX_IN_FLIGHT_REQUESTS` is negative
+- **THEN** IAM handles each request without a slot
+
+#### Scenario: No wait
+- **WHEN** `HTTP_IN_FLIGHT_WAIT` is negative and all slots are taken
+- **THEN** IAM answers 503 `busy` at once
+
+#### Scenario: Wait not less than the write timeout
+- **WHEN** `HTTP_IN_FLIGHT_WAIT` is positive and is not less than a positive write timeout
+- **THEN** IAM does not start
+
 ### Requirement: Database statement parameters
 IAM SHALL give each value of a request to MySQL only as a statement parameter,
 and never in the SQL text. When `SQL_DATABASE_INTERPOLATE_PARAMS` is true, the
