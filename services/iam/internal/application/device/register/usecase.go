@@ -11,6 +11,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"time"
 
 	"xchat/services/iam/internal/domain/device"
 	"xchat/services/iam/internal/domain/user"
@@ -28,6 +29,29 @@ import (
 // sends. The password-credential spec fixes this length.
 const credentialSize = 32
 
+// errRejectedCredentials is the error of Register for a wrong credential,
+// username, or phone hash of an existing user. It matches ErrRequestInvalid and
+// ErrCredentialsRejected.
+var errRejectedCredentials = fmt.Errorf("%w: %w", ErrRequestInvalid, ErrCredentialsRejected)
+
+// failedAttemptError tells checkAndCreateDevice that lockAndCheck wrote a
+// failed credential check. The transaction must commit this write. Thus, the
+// callback returns no error, and checkAndCreateDevice returns
+// errRejectedCredentials after the commit. This error does not go out of the
+// use case.
+type failedAttemptError struct {
+	// failedAttempts is the number of failed checks after this check.
+	failedAttempts uint8
+
+	// retryAfter is the end of the wait after this check. The zero value means
+	// no wait.
+	retryAfter time.Time
+}
+
+func (e *failedAttemptError) Error() string {
+	return "credentials are rejected"
+}
+
 // Usecase registers a device for a user. It creates the user if the user
 // does not exist. For an existing user, it checks the credentials, the state,
 // the existing devices, and the number of devices before it adds the device.
@@ -41,6 +65,10 @@ type Usecase struct {
 	userWriter     UserWriter
 	deviceReader   DeviceReader
 	deviceWriter   DeviceWriter
+
+	// now gives the current time for the wait after failed credential checks.
+	// A test replaces it to get a fixed time.
+	now func() time.Time
 }
 
 // New creates a Usecase. All arguments are required.
@@ -65,6 +93,7 @@ func New(
 		userWriter:     userWriter,
 		deviceReader:   deviceReader,
 		deviceWriter:   deviceWriter,
+		now:            time.Now,
 	}
 }
 
@@ -76,11 +105,16 @@ func New(
 // public key, Register returns the ID of that device and adds no device. Thus,
 // a client can send the request again after a lost response.
 //
+// Each failed credential check of an existing user increases the wait before
+// the next check. During the wait, Register does not check the credentials.
+//
 // Register returns ErrRequestInvalid if the input or the credentials are not
-// valid. It returns ErrUserLocked, ErrUserReachMaxDevices, ErrUserExists,
-// ErrPhoneExists, or ErrDeviceExists if the data does not permit the request.
-// It returns ErrBusy if a new try can succeed. It returns ErrInternal for any
-// other failure.
+// valid. For the credentials, the error also matches ErrCredentialsRejected.
+// It returns a TooManyAttemptsError, which matches ErrTooManyAttempts,
+// if the user must wait before the next credential check. It returns
+// ErrUserLocked, ErrUserReachMaxDevices, ErrUserExists, ErrPhoneExists, or
+// ErrDeviceExists if the data does not permit the request. It returns ErrBusy
+// if a new try can succeed. It returns ErrInternal for any other failure.
 func (u *Usecase) Register(
 	ctx context.Context,
 	identity *Identity,
@@ -92,6 +126,14 @@ func (u *Usecase) Register(
 	}
 
 	storedUser, err := u.getUser(ctx, identity)
+	if err != nil {
+		return nil, err
+	}
+	// This check uses the replica and stops a request during the wait before
+	// the transaction. Only a successful check clears the wait, and it runs
+	// after the wait. Thus, an old replica row does not show a wait that the
+	// primary does not have. lockAndCheck checks the wait again on the locked row.
+	err = u.checkRetryWait(storedUser)
 	if err != nil {
 		return nil, err
 	}
@@ -188,9 +230,10 @@ func (u *Usecase) generateDeviceID() (device.ID, error) {
 
 // getUser reads the user without a lock. This read selects the path: a new
 // user or an existing user. Do not replace it with a locking read. InnoDB in
-// REPEATABLE READ then takes a gap lock for a user ID without a row. Snowflake
-// IDs increase, so two first registrations hold the same gap. Each insert then
-// waits for the gap lock of the other, and InnoDB ends one with a deadlock.
+// REPEATABLE READ then takes a gap lock for a user ID without a row. UUIDv7
+// user IDs increase with time, so two first registrations hold the same gap.
+// Each insert then waits for the gap lock of the other, and InnoDB ends one
+// with a deadlock.
 func (u *Usecase) getUser(
 	ctx context.Context,
 	identity *Identity,
@@ -297,10 +340,16 @@ func (u *Usecase) checkAndCreateDevice(
 ) (device.ID, error) {
 	var (
 		existingDeviceID device.ID
+		failedAttempt    *failedAttemptError
 		err              error
 	)
 	err = u.runTransaction(ctx, func(dbCtx context.Context) error {
 		existingDeviceID, err = u.lockAndCheck(dbCtx, identity.UserID, req, identity.PhoneHash)
+		// An error of the callback rolls back the transaction. The failed
+		// credential check must stay, so the callback returns no error here.
+		if errors.As(err, &failedAttempt) {
+			return nil
+		}
 		if err != nil || existingDeviceID != 0 {
 			return err
 		}
@@ -309,7 +358,33 @@ func (u *Usecase) checkAndCreateDevice(
 	if err != nil {
 		return 0, err
 	}
+	if failedAttempt != nil {
+		// The log comes after the commit. Thus, it does not show a failed check
+		// that the database does not have.
+		u.logFailedAttempt(identity.UserID, failedAttempt)
+		return 0, errRejectedCredentials
+	}
 	return existingDeviceID, nil
+}
+
+// logFailedAttempt logs a failed credential check of userID. A check that sets
+// a wait is a warning, because an alert uses it to find a password guess. The
+// log does not contain the username, the phone hash, or the credential.
+func (u *Usecase) logFailedAttempt(userID user.ID, failedAttempt *failedAttemptError) {
+	if failedAttempt.retryAfter.IsZero() {
+		u.logger.Info(
+			"credential check failed",
+			zap.String("user_id", userID.String()),
+			zap.Uint8("failed_attempts", failedAttempt.failedAttempts),
+		)
+		return
+	}
+	u.logger.Warn(
+		"credential check failed, user must wait",
+		zap.String("user_id", userID.String()),
+		zap.Uint8("failed_attempts", failedAttempt.failedAttempts),
+		zap.Time("retry_after", failedAttempt.retryAfter),
+	)
 }
 
 // runTransaction runs fn in one transaction. fn must return only errors of
@@ -338,6 +413,9 @@ func (u *Usecase) runTransaction(
 // lockAndCheck locks the user row and checks that the user can add the device
 // of req. It returns the ID of the device if the user already has it as an
 // active device. Then the caller must not add the device.
+//
+// If the credentials are not valid, lockAndCheck writes the failed check and
+// returns a failedAttemptError. The caller must commit the transaction.
 func (u *Usecase) lockAndCheck(
 	dbCtx context.Context,
 	userID user.ID,
@@ -356,14 +434,31 @@ func (u *Usecase) lockAndCheck(
 		return 0, ErrBusy
 	}
 
+	// The lock of the row makes the read and the write of the failed checks
+	// atomic. Thus, parallel requests cannot skip the wait.
+	err = u.checkRetryWait(locked)
+	if err != nil {
+		return 0, err
+	}
+
 	// The check uses the row that this transaction holds. Thus, the stored
 	// credentials cannot change between the check and the insert.
 	err = u.verifyCredentials(locked, req, phoneHash)
+	if errors.Is(err, ErrRequestInvalid) {
+		return 0, u.recordFailedAttempt(dbCtx, locked)
+	}
 	if err != nil {
 		return 0, err
 	}
 	if locked.State == user.StateLocked {
 		return 0, ErrUserLocked
+	}
+
+	// The write is part of the transaction. If a later check fails, the
+	// rollback also removes the reset.
+	err = u.resetFailedAttempts(dbCtx, locked)
+	if err != nil {
+		return 0, err
 	}
 
 	// InnoDB REPEATABLE READ makes the read view at the first non-locking read
@@ -404,6 +499,44 @@ func (u *Usecase) lockAndCheck(
 		return 0, ErrUserReachMaxDevices
 	}
 	return 0, nil
+}
+
+// checkRetryWait returns a TooManyAttemptsError if storedUser must wait before
+// the next credential check. storedUser can be nil for a user that does not
+// exist.
+func (u *Usecase) checkRetryWait(storedUser *user.Info) error {
+	wait := storedUser.RetryWait(u.now())
+	if wait > 0 {
+		return &TooManyAttemptsError{RetryAfter: wait}
+	}
+	return nil
+}
+
+// recordFailedAttempt writes one more failed credential check of locked. It
+// returns a failedAttemptError with the new values after the write.
+func (u *Usecase) recordFailedAttempt(dbCtx context.Context, locked *user.Info) error {
+	locked.RecordFailedAttempt(u.now())
+	err := u.userWriter.UpdateFailedAttempts(dbCtx, locked.ID, locked.FailedAttempts, locked.RetryAfter)
+	if err != nil {
+		return u.mapDatabaseError(dbCtx, "failed to record failed attempt", err)
+	}
+	return &failedAttemptError{
+		failedAttempts: locked.FailedAttempts,
+		retryAfter:     locked.RetryAfter,
+	}
+}
+
+// resetFailedAttempts clears the failed credential checks of locked after a
+// successful check. It does not write if locked has no failed check.
+func (u *Usecase) resetFailedAttempts(dbCtx context.Context, locked *user.Info) error {
+	if !locked.HasFailedAttempts() {
+		return nil
+	}
+	err := u.userWriter.UpdateFailedAttempts(dbCtx, locked.ID, 0, time.Time{})
+	if err != nil {
+		return u.mapDatabaseError(dbCtx, "failed to reset failed attempts", err)
+	}
+	return nil
 }
 
 // mapDatabaseError converts an error of the database to an error of this use

@@ -17,6 +17,50 @@ The user ID, the external ID, and the phone hash come from the token only.
 - **WHEN** a client with a valid token sends all fields with valid values
 - **THEN** IAM answers 201 with `{"device_id":"<decimal string>"}`
 
+### Requirement: Register request rate limit
+IAM SHALL limit the rate of register requests for each user with a token bucket,
+with the same limiter and responses as `device-ticket`. The limit has its own
+settings: `HTTP_REGISTER_DEVICE_RATE_LIMIT_INTERVAL`,
+`HTTP_REGISTER_DEVICE_RATE_LIMIT_BURST`, and
+`HTTP_REGISTER_DEVICE_RATE_LIMIT_MAX_ENTRIES`. Zero or an absent key uses the
+default of the limiter. IAM SHALL check the limit after the token checks and
+before it reads the body. A rejected request SHALL NOT use a token, and SHALL
+NOT reach the use case.
+
+IAM SHALL count the rejections of this limiter with labels of this route only:
+`iam_register_rate_limit` for the quota and `iam_register_rate_limit_capacity`
+for a full table. The labels `iam_issue_ticket_rate_limit` and
+`iam_issue_ticket_rate_limit_capacity` stay for `POST /api/device/ticket`.
+
+#### Scenario: User exceeds the register rate limit
+- **WHEN** a user sends more register requests than the burst in the configured
+  interval allows
+- **THEN** IAM answers 429 `too_many_requests` with a `Retry-After` header, and
+  does not call the use case
+- **AND** IAM counts the rejection as `iam_register_rate_limit`
+
+#### Scenario: Register limiter table is full
+- **WHEN** the register limiter has no free bucket for a new user
+- **THEN** IAM answers 503 `busy` with a random `Retry-After` from 5 to 10
+  seconds, and counts the rejection as `iam_register_rate_limit_capacity`
+
+#### Scenario: Token without the phone hash
+- **WHEN** the token has no phone hash
+- **THEN** IAM answers 401 and the request does not use the quota of the user
+
+### Requirement: Register limiter table size check at start
+When `HTTP_REGISTER_DEVICE_RATE_LIMIT_PEAK_USERS_PER_SECOND` is more than zero,
+IAM SHALL NOT start if the maximum number of buckets of the register limiter is
+less than this value multiplied by the refill interval in seconds. The check
+SHALL use the effective values, with the defaults of the limiter, and SHALL run
+before the database opens. A negative value SHALL stop the start. The check is
+apart from the check of `device-ticket`.
+
+#### Scenario: Register table too small for the peak
+- **WHEN** the peak is 10 users per second, the interval is 1 minute, and the
+  maximum number of buckets is 599
+- **THEN** IAM does not start
+
 ### Requirement: Input validation
 IAM SHALL reject the request with 400 `invalid_request` if a field is not valid.
 `username` has 3 to 64 characters from `a-z`, `0-9`, `.`, `_`, `-`. `password` has
@@ -87,6 +131,69 @@ is wrong or whether the user exists.
 - **WHEN** the username or the phone hash is wrong
 - **THEN** IAM still runs the credential check, so the response time does not show the cause
 
+### Requirement: Wait after failed credential checks
+IAM SHALL count the failed credential checks of each existing user in
+`users.failed_attempts`. Each mismatch of the credential, the username, or the
+phone hash counts. A server error does not count. The count stops at 255. After
+a failure, IAM SHALL set `users.retry_after` from the new count: no wait for 1 to
+2 failures, 15 minutes for 3 to 5 failures, and 24 hours for 6 or more failures.
+The transaction SHALL commit the count, and IAM SHALL answer 400 `invalid_request`
+after the commit. If the commit fails, IAM answers 503 `busy` or 500
+`internal_error`, as for any other database error.
+
+While `retry_after` is in the future, IAM SHALL NOT check the credentials and
+SHALL answer 429 `too_many_attempts` with the header `Retry-After`. The value is
+the remaining wait in whole seconds, rounded up, and at least 1. A successful
+credential check SHALL set the count to 0 and clear `retry_after` in the
+transaction of the device. If that transaction fails, the count stays.
+
+#### Scenario: Third wrong password
+- **WHEN** the user has 2 failed checks and sends a wrong password
+- **THEN** IAM stores 3 failed checks and a wait of 15 minutes
+- **AND** IAM answers 400 `invalid_request`
+
+#### Scenario: Request during the wait
+- **WHEN** `retry_after` is 10 minutes in the future
+- **THEN** IAM answers 429 `too_many_attempts` with `Retry-After: 600`
+- **AND** IAM does not check the credentials and does not change the count
+
+#### Scenario: Sixth wrong password
+- **WHEN** the wait ended, the user has 5 failed checks, and sends a wrong password
+- **THEN** IAM stores 6 failed checks and a wait of 24 hours
+- **AND** IAM answers 400 `invalid_request`
+
+#### Scenario: Correct password after the wait
+- **WHEN** the wait ended and the user sends the correct credentials
+- **THEN** IAM sets the count to 0, clears `retry_after`, and adds the device
+
+### Requirement: Signals of a password guess
+IAM SHALL log each failed credential check after the commit of the count, with
+`user_id` and the new `failed_attempts`. A check that sets `retry_after` SHALL
+log at the level warn with the message `credential check failed, user must
+wait` and the field `retry_after`. Any other failed check SHALL log at the level
+info with the message `credential check failed`. If the count is not committed,
+IAM SHALL NOT log the failed check. The log SHALL NOT contain the username, the
+phone hash, or the credential.
+
+IAM SHALL count a failed credential check as the rejection
+`iam_register_credential`, apart from `iam_request_body`. IAM SHALL count a
+request that gets 429 `too_many_attempts` as the rejection
+`iam_register_attempts_wait`. The response body SHALL NOT change: a wrong
+credential still gives the same 400 `invalid_request` as an invalid field.
+
+#### Scenario: Failure that starts the wait
+- **WHEN** a wrong password sets a wait of 15 minutes
+- **THEN** IAM logs a warning with `user_id`, `failed_attempts`, and `retry_after`
+- **AND** IAM counts the request as `iam_register_credential`
+
+#### Scenario: Invalid field
+- **WHEN** a field of the request is not valid
+- **THEN** IAM counts the request as `iam_request_body` and not as `iam_register_credential`
+
+#### Scenario: Request during the wait
+- **WHEN** IAM answers 429 `too_many_attempts`
+- **THEN** IAM counts the request as `iam_register_attempts_wait`
+
 ### Requirement: Locked user
 IAM SHALL NOT add a device for a user in the locked state.
 
@@ -139,15 +246,6 @@ request, and send the same keys on each retry until it gets a final answer.
 - **WHEN** the client gets no response
 - **THEN** it sends the same request with the same keys, and IAM gives the same device ID
 
-### Requirement: Concurrent change of credentials
-IAM SHALL check the credentials again under a lock of the user row. If the stored
-username, credential hash, or phone hash changed after the first check, IAM SHALL
-answer 503 `busy`.
-
-#### Scenario: Credentials change during the request
-- **WHEN** another request changes the stored credential between the check and the write
-- **THEN** IAM answers 503 `busy` and adds no device
-
 ### Requirement: Device ID
 IAM SHALL make each device ID with its Snowflake generator. The ID is a nonzero
 64-bit integer. The response gives it as a decimal string.
@@ -172,7 +270,7 @@ requires a valid `ext.token_id`.
 ### Requirement: Client contract during registration
 The client SHALL NOT show a logout action while the device registration flow runs.
 The flow SHALL end when registration succeeds, registration fails, or the access
-token expires. The client SHALL NOT call `POST /api/logout` during this flow.
+token expires. The client SHALL NOT call `POST /api/device/logout` during this flow.
 
 #### Scenario: Registration succeeds
 - **WHEN** the client receives 201 from `POST /api/device/register`
@@ -186,3 +284,18 @@ token expires. The client SHALL NOT call `POST /api/logout` during this flow.
 #### Scenario: Token expires
 - **WHEN** the access token expires during the registration flow
 - **THEN** the registration flow ends without a logout call
+
+### Requirement: Check with the current credentials
+For an existing user, IAM SHALL check the credentials against the stored values that
+are current when it adds the device. A change of the stored credentials during a
+request SHALL NOT let the request add a device with the old credentials, and SHALL
+NOT give 503 `busy`.
+
+#### Scenario: Credentials change during the request
+- **WHEN** another operation changes the stored credential while a register request runs
+- **THEN** the register request checks either the old or the new credential, and adds the device only if that check passes
+- **AND** IAM does not answer 503 `busy` because of the change
+
+#### Scenario: Two first registrations at the same time
+- **WHEN** two new users with different user IDs register at the same time
+- **THEN** both requests get 201, and neither request fails with a deadlock

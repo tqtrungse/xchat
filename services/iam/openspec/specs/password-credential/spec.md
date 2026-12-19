@@ -7,6 +7,24 @@ the register request, and how IAM stores and checks that value.
 
 ## Requirements
 
+### Requirement: Client password policy
+Before deriving the credential, the client SHALL enforce the password policy:
+a minimum length, a zxcvbn strength check, and a HIBP breached-password check.
+IAM cannot enforce this policy itself, because the register request carries only
+the Argon2id output and not the password.
+
+#### Scenario: Password below the minimum length
+- **WHEN** the user enters a password shorter than the policy minimum
+- **THEN** the client rejects the password and does not send the register request
+
+#### Scenario: Weak password
+- **WHEN** zxcvbn rates the password below the required strength
+- **THEN** the client rejects the password and does not send the register request
+
+#### Scenario: Breached password
+- **WHEN** the HIBP check reports that the password is in a breach
+- **THEN** the client rejects the password and does not send the register request
+
 ### Requirement: Client derivation of the credential
 The client SHALL send a 32-byte credential, never the password. The client SHALL
 derive it with this formula, with these exact parameters:
@@ -82,21 +100,17 @@ IAM SHALL accept only a credential of exactly 32 bytes.
 - **THEN** IAM answers 400 `invalid_request`
 
 ### Requirement: Credential storage
-IAM SHALL store only a salted, slow one-way hash of the credential. IAM SHALL NOT
-store or log the credential. IAM clears the request buffer of the credential after
-the request.
+IAM SHALL store only `HMAC-SHA256(pepper, credential)` and the version of the
+pepper. IAM SHALL NOT store or log the credential. IAM clears the request buffer of
+the credential after the request. IAM SHALL compare hashes in constant time.
 
 #### Scenario: Database dump
-- **WHEN** an attacker gets a copy of the users table
-- **THEN** the attacker must run Argon2id and the slow server hash for each password guess
+- **WHEN** an attacker gets a copy of the users table but not the pepper
+- **THEN** the attacker cannot test a password guess offline
 
-### Requirement: Bounded hash work
-IAM SHALL limit the number of credential hash operations that run at the same
-time. A request that waits for a free slot past its deadline SHALL get 503 `busy`.
-
-#### Scenario: Many register requests at the same time
-- **WHEN** more requests need the hash than the limit allows
-- **THEN** each extra request waits, and gets 503 `busy` with `Retry-After: 1` if its deadline ends first
+#### Scenario: Database dump and pepper
+- **WHEN** an attacker gets the users table and the pepper
+- **THEN** the attacker must still run Argon2id for each password guess
 
 ### Requirement: Credential alone is not sufficient
 IAM SHALL require a valid token of the user together with the credential. The
@@ -107,3 +121,27 @@ this limits that risk.
 #### Scenario: Leaked credential without a token
 - **WHEN** an attacker has the credential but no token of the user
 - **THEN** IAM rejects each request of the attacker with 401
+
+### Requirement: Server key for the credential hash
+IAM SHALL read each pepper at start from the AWS Secrets Manager secret that
+`PASSWORD_PEPPER_SECRET_ID` names. A pepper SHALL have at least 32 random bytes.
+The pepper SHALL NOT be in the database, in the configuration, in the repository,
+or in a log.
+
+#### Scenario: Pepper too short
+- **WHEN** a configured pepper has fewer than 32 bytes
+- **THEN** IAM does not start
+
+### Requirement: Pepper versions
+Each pepper SHALL have a version from 1 to 255. IAM SHALL hash each new credential
+with the pepper that `PASSWORD_PEPPER_CURRENT` names, and SHALL verify a stored hash
+with the pepper of its stored version.
+
+#### Scenario: Rotation
+- **WHEN** an operator adds pepper version 2 and sets it as current
+- **THEN** new users get hashes of version 2
+- **AND** users with hashes of version 1 can still register a device
+
+#### Scenario: Pepper of a stored version is missing
+- **WHEN** a stored hash has a version that the configuration does not have
+- **THEN** IAM answers 500 `internal_error` and logs the version, not the hash

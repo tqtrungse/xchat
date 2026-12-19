@@ -65,7 +65,7 @@ The behavior of IAM is in `services/iam/openspec/specs`:
 | `device-registration`    | `POST /api/device/register`                                 |
 | `password-credential`    | Client derivation of the credential, test vectors, storage |
 | `device-ticket`          | `POST /api/device/ticket` and the ticket format             |
-| `logout`                 | `POST /api/logout` and the Auth0 logout handoff             |
+| `logout`                 | `POST /api/device/logout` and the Auth0 logout handoff     |
 | `service-runtime`        | Configuration, health probes, limits, and shutdown          |
 
 Run `openspec list --specs` or `openspec show <spec>` from `services/iam`. A

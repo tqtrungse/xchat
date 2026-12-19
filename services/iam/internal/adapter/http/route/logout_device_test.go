@@ -137,7 +137,7 @@ func newLogoutFixtureWithTimeout(
 }
 
 func (f *logoutFixture) post() *httptest.ResponseRecorder {
-	request := httptest.NewRequest(http.MethodPost, "/api/logout", nil)
+	request := httptest.NewRequest(http.MethodPost, "/api/device/logout", nil)
 	recorder := httptest.NewRecorder()
 	f.engine.ServeHTTP(recorder, request)
 	return recorder
@@ -160,8 +160,8 @@ func (f *logoutFixture) requireRejections(t *testing.T, want map[rejection.Reaso
 		rejection.AuthToken,
 		rejection.RequestBody,
 		rejection.ResponseWrite,
-		rejection.RateLimit,
-		rejection.RateLimitCapacity,
+		rejection.IssueTicketRateLimit,
+		rejection.IssueTicketRateLimitCapacity,
 	} {
 		require.EqualValues(t, want[reason], f.rejections.Count(reason), "reason %d", reason)
 	}

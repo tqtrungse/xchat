@@ -30,7 +30,7 @@ directly. IAM SHALL log at start whether it serves TLS.
 ### Requirement: Authenticated API prefix
 IAM SHALL put each business route under `/api` and SHALL authenticate each request
 under `/api` as `request-authentication` defines. The routes are
-`POST /api/device/register`, `POST /api/device/ticket`, and `POST /api/logout`.
+`POST /api/device/register`, `POST /api/device/ticket`, and `POST /api/device/logout`.
 
 #### Scenario: Unknown route
 - **WHEN** a client calls a path that has no route
@@ -67,11 +67,17 @@ standard base64.
 ### Requirement: Temporary failures
 IAM SHALL answer 503 with the error `busy` and the header `Retry-After: 1` when a
 new try of the same request can succeed. This covers a lock conflict in the
-database and the end of the deadline of the use case.
+database and the end of the deadline of the use case. A full limiter table of
+`POST /api/device/ticket` is the only exception: IAM answers 503 `busy` with a
+random `Retry-After` of 5 to 10 seconds, as `device-ticket` defines.
 
 #### Scenario: Use case deadline
 - **WHEN** the use case does not finish before `HTTP_REGISTER_DEVICE_TIMEOUT` (default 3s), `HTTP_ISSUE_DEVICE_TICKET_TIMEOUT` (default 1s), or `HTTP_LOGOUT_TIMEOUT` (default 1s)
 - **THEN** IAM answers 503 `busy` with `Retry-After: 1`
+
+#### Scenario: Full limiter table
+- **WHEN** the limiter of `POST /api/device/ticket` has no free bucket for a new user
+- **THEN** IAM answers 503 `busy` with a `Retry-After` from 5 to 10 seconds, not 1
 
 ### Requirement: No caching
 IAM SHALL send `Cache-Control: no-store` on each response, because a response can

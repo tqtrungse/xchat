@@ -1,0 +1,9 @@
+{
+  "mappers": [
+    {
+      "name": "IAM token ID",
+      "fileName": "token-id.js",
+      "description": "Puts a random UUIDv4 in each access token, for ext.token_id of IAM."
+    }
+  ]
+}

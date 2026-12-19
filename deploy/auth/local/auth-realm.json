@@ -15,6 +15,9 @@
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": true,
       "serviceAccountsEnabled": false,
+      "attributes": {
+        "post.logout.redirect.uris": "http://localhost:8180/realms/iam-local/account/"
+      },
       "protocolMappers": [
         {
           "name": "iam-api-audience",
@@ -36,6 +39,20 @@
             "user.attribute": "user_id",
             "claim.name": "ext.user_id",
             "jsonType.label": "String",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "token_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "script-token-id.js",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "ext.token_id",
+            "jsonType.label": "String",
+            "multivalued": "false",
             "id.token.claim": "false",
             "access.token.claim": "true",
             "userinfo.token.claim": "false"

@@ -39,7 +39,9 @@ import (
 // uses the database.
 //
 // The caller gives httpWriteTimeout, the write timeout of the HTTP server, so
-// that buildRoutes can check that each use case deadline is less than it.
+// that buildRoutes can check that each use case deadline is less than it. The
+// caller gives oidcIssuer, the issuer URL of the access tokens, so that
+// buildRoutes can check that the logout URL is under it.
 //
 // To add a use case, build its dependencies here, make its handler, and append
 // the handler to the result.
@@ -47,6 +49,7 @@ func buildRoutes(
 	ctx context.Context,
 	loader config.Loader,
 	httpWriteTimeout time.Duration,
+	oidcIssuer string,
 	secretReader secret.Reader,
 	logger *log.Logger,
 	rejections *reject.Stats[rejection.Reason],
@@ -95,7 +98,7 @@ func buildRoutes(
 		return nil, nil, fmt.Errorf("failed to load route config: %w", err)
 	}
 
-	err = routeConfig.Validate(httpWriteTimeout)
+	err = routeConfig.Validate(httpWriteTimeout, oidcIssuer)
 	if err != nil {
 		return nil, nil, fmt.Errorf("invalid route config: %w", err)
 	}
@@ -136,11 +139,13 @@ func buildRoutes(
 		&deviceReader,
 		&deviceWriter,
 	)
+	registerDeviceRateLimiter := ratelimit.New[user.ID](routeConfig.RegisterDeviceRateLimit())
 	registerDeviceHandler := route.NewRegisterDeviceHandler(
 		registerDeviceUsecase,
 		routeConfig.RegisterDeviceTimeout,
 		logger,
 		rejections,
+		registerDeviceRateLimiter,
 	)
 
 	// loadHubEndpoint validates the descriptor. The use case shares its public

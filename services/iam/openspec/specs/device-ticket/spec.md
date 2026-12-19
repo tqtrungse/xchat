@@ -20,8 +20,11 @@ A rejected request SHALL NOT use a token, and SHALL NOT reach the use case.
 
 #### Scenario: Limiter table is full
 - **WHEN** the limiter has no free bucket for a new user
-- **THEN** IAM answers 503 `busy` with a `Retry-After` header, and counts the
-  rejection as `iam_rate_limit_capacity`, apart from `iam_rate_limit`
+- **THEN** IAM answers 503 `busy` with a random `Retry-After` from 5 to 10
+  seconds, and counts the rejection as `iam_issue_ticket_rate_limit_capacity`,
+  apart from `iam_issue_ticket_rate_limit`
+- **AND** the random value spreads the retries, so that the users who wait do
+  not all retry in the same second
 
 ### Requirement: Limiter table size check at start
 When `HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_PEAK_USERS_PER_SECOND` is more than

@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/netip"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -42,21 +43,44 @@ type Config struct {
 	// Default: 1s
 	IssueDeviceTicketTimeout time.Duration
 
-	// LogoutTimeout is the maximum time that POST /api/logout gives to the use
-	// case. After this time, the client gets 503 and can try again. The value
-	// must be positive and less than the HTTP write timeout, so that the server
-	// can write the error response.
+	// LogoutTimeout is the maximum time that POST /api/device/logout gives to
+	// the use case. After this time, the client gets 503 and can try again. The
+	// value must be positive and less than the HTTP write timeout, so that the
+	// server can write the error response.
 	//
 	// Default: 1s
 	LogoutTimeout time.Duration
 
-	// LogoutURL is the Auth0 logout URL that POST /api/logout returns to the
-	// client. It must be an absolute URL with the client ID in the client_id
-	// query parameter and the post-logout redirect URL in the returnTo query
-	// parameter. It must use https, or http only for a loopback host.
+	// LogoutURL is the logout URL of the identity provider that POST
+	// /api/device/logout returns to the client. It must be under the OIDC
+	// issuer and have the client ID in client_id. It must have the post-logout
+	// redirect URL in returnTo for the Auth0 endpoint /v2/logout, or in
+	// post_logout_redirect_uri for an OIDC RP-Initiated Logout endpoint, such as
+	// the one of Keycloak. It must use https, or http only for a loopback host.
 	//
 	// Required.
 	LogoutURL string
+
+	// RegisterDeviceRateLimitInterval is the time that POST /api/device/register
+	// takes to refill one token of a user. Zero or a negative value uses the
+	// default of pkg/ratelimit.
+	RegisterDeviceRateLimitInterval time.Duration
+
+	// RegisterDeviceRateLimitBurst is the maximum number of register requests
+	// that a user can send before the limit applies. Zero or a negative value
+	// uses the default of pkg/ratelimit.
+	RegisterDeviceRateLimitBurst int
+
+	// RegisterDeviceRateLimitMaxEntries is the maximum number of users with an
+	// active bucket of POST /api/device/register at once. Zero or a negative
+	// value uses the default of pkg/ratelimit.
+	RegisterDeviceRateLimitMaxEntries int
+
+	// RegisterDeviceRateLimitPeakUsersPerSecond is the highest number of
+	// different users per second that IAM must accept on POST
+	// /api/device/register. Validate uses it to check the size of the limiter
+	// table. Zero disables the check.
+	RegisterDeviceRateLimitPeakUsersPerSecond int
 
 	// IssueDeviceTicketRateLimitInterval is the time that POST /api/device/ticket
 	// takes to refill one token of a user. Zero or a negative value uses the
@@ -111,6 +135,26 @@ func LoadConfig(loader config.Loader) (Config, error) {
 			return Config{}, err
 		}
 
+		c.RegisterDeviceRateLimitInterval, err = loader.GetDuration("HTTP_REGISTER_DEVICE_RATE_LIMIT_INTERVAL")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.RegisterDeviceRateLimitBurst, err = loader.GetInt("HTTP_REGISTER_DEVICE_RATE_LIMIT_BURST")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.RegisterDeviceRateLimitMaxEntries, err = loader.GetInt("HTTP_REGISTER_DEVICE_RATE_LIMIT_MAX_ENTRIES")
+		if err != nil {
+			return Config{}, err
+		}
+
+		c.RegisterDeviceRateLimitPeakUsersPerSecond, err = loader.GetInt("HTTP_REGISTER_DEVICE_RATE_LIMIT_PEAK_USERS_PER_SECOND")
+		if err != nil {
+			return Config{}, err
+		}
+
 		c.IssueDeviceTicketRateLimitInterval, err = loader.GetDuration("HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_INTERVAL")
 		if err != nil {
 			return Config{}, err
@@ -135,6 +179,17 @@ func LoadConfig(loader config.Loader) (Config, error) {
 	return c, nil
 }
 
+// RegisterDeviceRateLimit gives the limiter config of POST
+// /api/device/register. Each zero or negative field has the default of
+// pkg/ratelimit, so the values are the ones that the Limiter uses.
+func (c *Config) RegisterDeviceRateLimit() ratelimit.Config {
+	return ratelimit.Config{
+		Interval:   c.RegisterDeviceRateLimitInterval,
+		Burst:      c.RegisterDeviceRateLimitBurst,
+		MaxEntries: c.RegisterDeviceRateLimitMaxEntries,
+	}.WithDefaults()
+}
+
 // IssueDeviceTicketRateLimit gives the limiter config of POST
 // /api/device/ticket. Each zero or negative field has the default of
 // pkg/ratelimit, so the values are the ones that the Limiter uses.
@@ -146,19 +201,19 @@ func (c *Config) IssueDeviceTicketRateLimit() ratelimit.Config {
 	}.WithDefaults()
 }
 
-// Validate checks the deadline of each use case and the limiter table of POST
-// /api/device/ticket.
+// Validate checks the deadline of each use case, the logout URL, and the
+// limiter tables of POST /api/device/register and POST /api/device/ticket.
 //
 // A deadline must be positive and less than writeTimeout, so that the server
 // can write the 503 response. A negative writeTimeout disables the write
 // timeout of the server, so it puts no upper limit on a deadline.
 //
-// A user keeps a slot for at least one interval after one request, and for k
-// intervals after k requests. Thus, at the peak, the table holds at least
-// peak users per second * interval in seconds. A smaller table answers 503 to
-// users that did not use their quota. The check is a lower bound: a user that
-// sends more requests needs more room, so give the peak with headroom.
-func (c *Config) Validate(writeTimeout time.Duration) error {
+// oidcIssuer is the issuer URL of the access tokens. The logout URL must be
+// under it.
+//
+// Each limiter table has its own peak. validateLimiterTable gives the rule of
+// the check.
+func (c *Config) Validate(writeTimeout time.Duration, oidcIssuer string) error {
 	err := validateDeadline(
 		"HTTP_REGISTER_DEVICE_TIMEOUT",
 		c.RegisterDeviceTimeout,
@@ -186,15 +241,42 @@ func (c *Config) Validate(writeTimeout time.Duration) error {
 		return err
 	}
 
-	err = validateLogoutURL(c.LogoutURL)
+	err = validateLogoutURL(c.LogoutURL, oidcIssuer)
 	if err != nil {
 		return err
 	}
 
-	peak := c.IssueDeviceTicketRateLimitPeakUsersPerSecond
+	err = validateLimiterTable(
+		"HTTP_REGISTER_DEVICE_RATE_LIMIT",
+		c.RegisterDeviceRateLimitPeakUsersPerSecond,
+		c.RegisterDeviceRateLimit(),
+	)
+	if err != nil {
+		return err
+	}
+
+	return validateLimiterTable(
+		"HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT",
+		c.IssueDeviceTicketRateLimitPeakUsersPerSecond,
+		c.IssueDeviceTicketRateLimit(),
+	)
+}
+
+// validateLimiterTable checks that the table of limit holds the users of the
+// peak. keyPrefix is the prefix of the config keys of the limiter, for the
+// error message. A peak of zero disables the check. A negative peak is an
+// error.
+//
+// A user keeps a slot for at least one interval after one request, and for k
+// intervals after k requests. Thus, at the peak, the table holds at least
+// peak users per second * interval in seconds. A smaller table answers 503 to
+// users that did not use their quota. The check is a lower bound: a user that
+// sends more requests needs more room, so give the peak with headroom.
+func validateLimiterTable(keyPrefix string, peak int, limit ratelimit.Config) error {
 	if peak < 0 {
 		return fmt.Errorf(
-			"HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_PEAK_USERS_PER_SECOND must not be negative, got %d",
+			"%s_PEAK_USERS_PER_SECOND must not be negative, got %d",
+			keyPrefix,
 			peak,
 		)
 	}
@@ -202,12 +284,12 @@ func (c *Config) Validate(writeTimeout time.Duration) error {
 		return nil
 	}
 
-	limit := c.IssueDeviceTicketRateLimit()
 	// Float math, because peak * interval in nanoseconds can overflow int64.
 	need := math.Ceil(float64(peak) * limit.Interval.Seconds())
 	if float64(limit.MaxEntries) < need {
 		return fmt.Errorf(
-			"HTTP_ISSUE_DEVICE_TICKET_RATE_LIMIT_MAX_ENTRIES is %d, but %d users per second with an interval of %s need at least %.0f entries",
+			"%s_MAX_ENTRIES is %d, but %d users per second with an interval of %s need at least %.0f entries",
+			keyPrefix,
 			limit.MaxEntries,
 			peak,
 			limit.Interval,
@@ -217,24 +299,73 @@ func (c *Config) Validate(writeTimeout time.Duration) error {
 	return nil
 }
 
-// validateLogoutURL checks that raw is an absolute Auth0 logout URL with the
-// client ID and the post-logout redirect URL. It allows http only for a
-// loopback host, as request-authentication does for the OIDC URLs.
-func validateLogoutURL(raw string) error {
+// validateLogoutURL checks that raw is the logout endpoint of issuer, with the
+// client ID and the post-logout redirect URL. It accepts two forms:
+//
+//   - the Auth0 endpoint /v2/logout, with client_id and returnTo;
+//   - each other path is an OIDC RP-Initiated Logout endpoint, with client_id
+//     and post_logout_redirect_uri. Keycloak and /oidc/logout of Auth0 use it.
+//
+// The URL must have the scheme and the host of issuer, and a path under the
+// path of issuer. A logout URL of another tenant or provider does not end the
+// session that issued the tokens. The browser then keeps that session, and the
+// next login needs no password. Nothing shows this mistake at run time, so the
+// check must find it at start.
+//
+// validateLogoutURL allows http only for a loopback host, as
+// request-authentication does for the OIDC URLs.
+func validateLogoutURL(raw string, issuer string) error {
 	if raw == "" {
 		return errors.New("HTTP_SERVER_OIDC_LOGOUT_URL is required")
 	}
+
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return fmt.Errorf("HTTP_SERVER_OIDC_LOGOUT_URL %q is not an absolute URL", raw)
 	}
+
 	if u.Scheme != "https" && (u.Scheme != "http" || !isLoopbackHost(u.Hostname())) {
 		return errors.New("HTTP_SERVER_OIDC_LOGOUT_URL must use https, or http for a loopback host")
 	}
-	query := u.Query()
-	if query.Get("client_id") == "" || query.Get("returnTo") == "" {
-		return errors.New("HTTP_SERVER_OIDC_LOGOUT_URL must have client_id and returnTo query parameters")
+
+	issuerURL, err := url.Parse(issuer)
+	if err != nil || issuerURL.Host == "" {
+		return fmt.Errorf("HTTP_SERVER_OIDC_ISSUER %q is not an absolute URL", issuer)
 	}
+
+	// The path of an Auth0 issuer ends with a slash, and the path of a Keycloak
+	// issuer does not. The added slash stops the path of another realm, such as
+	// /realms/iam-local-2, from matching the issuer path /realms/iam-local.
+	// path.Clean removes the dot segments, so /realms/iam-local/../other does
+	// not match.
+	issuerPath := strings.TrimSuffix(issuerURL.Path, "/") + "/"
+	logoutPath := path.Clean(u.Path)
+	if !strings.EqualFold(u.Scheme, issuerURL.Scheme) ||
+		!strings.EqualFold(u.Host, issuerURL.Host) ||
+		!strings.HasPrefix(logoutPath, issuerPath) {
+		return fmt.Errorf("HTTP_SERVER_OIDC_LOGOUT_URL must be under HTTP_SERVER_OIDC_ISSUER %q", issuer)
+	}
+
+	query := u.Query()
+	if query.Get("client_id") == "" {
+		return errors.New("HTTP_SERVER_OIDC_LOGOUT_URL must have the client_id query parameter")
+	}
+
+	// Only the Auth0 endpoint /v2/logout uses returnTo. Each other endpoint
+	// follows OIDC RP-Initiated Logout. It ignores returnTo, so the user stays on
+	// the page of the identity provider after the logout.
+	wantParam, otherParam := "post_logout_redirect_uri", "returnTo"
+	if strings.HasSuffix(logoutPath, "/v2/logout") {
+		wantParam, otherParam = otherParam, wantParam
+	}
+	if query.Get(wantParam) == "" || query.Has(otherParam) {
+		return fmt.Errorf(
+			"HTTP_SERVER_OIDC_LOGOUT_URL must have the %s query parameter and not %s",
+			wantParam,
+			otherParam,
+		)
+	}
+
 	return nil
 }
 

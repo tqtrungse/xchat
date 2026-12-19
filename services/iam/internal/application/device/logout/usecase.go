@@ -19,8 +19,8 @@ import (
 	"go.uber.org/zap"
 )
 
-// Usecase records a token as revoked and gives the Auth0 logout URL to the
-// client.
+// Usecase records a token as revoked and gives the logout URL of the identity
+// provider to the client.
 type Usecase struct {
 	db           sql.DB
 	logger       *log.Logger
@@ -44,9 +44,9 @@ func New(
 	}
 }
 
-// Logout records tokenID as revoked, then gives the Auth0 logout URL. The
-// caller must give the token ID and the exp claim of a verified access token.
-// The client calls the returned URL after Logout succeeds.
+// Logout records tokenID as revoked, then gives the logout URL of the identity
+// provider. The caller must give the token ID and the exp claim of a verified
+// access token. The client calls the returned URL after Logout succeeds.
 //
 // The token verifier accepts a token until exp plus jwt.ClockSkew. Logout keeps
 // the revocation until the same time. With exp only, the token gets device

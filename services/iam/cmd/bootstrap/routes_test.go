@@ -22,6 +22,10 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+// testOIDCIssuer is the issuer URL that the tests give to buildRoutes. The
+// logout URL of the tests must be under it.
+const testOIDCIssuer = "https://auth.example.com/"
+
 // writeHubDescriptor writes a valid hub descriptor to a temporary file and
 // gives its path.
 func writeHubDescriptor(t *testing.T) string {
@@ -252,6 +256,20 @@ func TestBuildRoutesFailsBeforeOpeningTheDatabase(t *testing.T) {
 			wantErr: "HTTP_SERVER_OIDC_LOGOUT_URL is required",
 		},
 		{
+			// A logout URL of another tenant does not end the session that
+			// issued the tokens.
+			name: "logout URL of another issuer",
+			values: merge(database, machine, ticketSigning, passwordPeppers, map[string]string{
+				"HUB_NOISE_DESCRIPTOR_FILE":   writeHubDescriptor(t),
+				"HTTP_SERVER_OIDC_LOGOUT_URL": "https://other.example.com/v2/logout?client_id=client-1&returnTo=https%3A%2F%2Fapp.example.com",
+			}),
+			secrets: map[string]string{
+				testTicketSigningSecretID:  validTicketSigningKeys,
+				testPasswordPepperSecretID: validPasswordPeppers,
+			},
+			wantErr: "HTTP_SERVER_OIDC_LOGOUT_URL must be under HTTP_SERVER_OIDC_ISSUER",
+		},
+		{
 			// 10 users per second for the default interval of 5s need 50
 			// entries.
 			name: "rate limit table too small for the peak",
@@ -287,6 +305,7 @@ func TestBuildRoutesFailsBeforeOpeningTheDatabase(t *testing.T) {
 				t.Context(),
 				newMockLoader(controller, test.values),
 				writeTimeout,
+				testOIDCIssuer,
 				reader,
 				nil,
 				nil,

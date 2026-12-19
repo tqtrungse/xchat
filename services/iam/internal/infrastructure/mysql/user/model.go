@@ -20,6 +20,8 @@ type User struct {
 	PhoneHash          []byte
 	State              user.State
 	AllowSearchPhone   bool
-	CreatedAt          time.Time `gorm:"->"`
-	UpdatedAt          time.Time `gorm:"->;<-:update"`
+	FailedAttempts     uint8      `gorm:"<-:update"`
+	RetryAfter         *time.Time `gorm:"<-:update"`
+	CreatedAt          time.Time  `gorm:"->"`
+	UpdatedAt          time.Time  `gorm:"->;<-:update"`
 }

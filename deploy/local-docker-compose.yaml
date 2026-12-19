@@ -4,7 +4,9 @@ services:
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.0
     container_name: keycloak
-    command: [ "start-dev", "--import-realm" ]
+    # The scripts feature runs the token ID mapper. The realm uses that mapper,
+    # so the import fails without the feature.
+    command: [ "start-dev", "--import-realm", "--features=scripts" ]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${AUTH_ADMIN_USER:?Set AUTH_ADMIN_USER}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${AUTH_ADMIN_PASSWORD:?Set AUTH_ADMIN_PASSWORD}
@@ -16,6 +18,15 @@ services:
     # in auth-realm.json is iam-local.
     volumes:
       - ${AUTH_REALM_JSON:?Set AUTH_REALM_JSON to a auth-realm.json path}:/opt/keycloak/data/import/iam-local-realm.json:ro
+      # scripts/local/infra.sh builds this JAR from auth/local/token-id-mapper.
+      # Keycloak loads a script mapper only from a JAR in its providers folder.
+      # Without create_host_path, Docker makes an empty folder for a missing JAR.
+      - type: bind
+        source: ./auth/local/providers/token-id-mapper.jar
+        target: /opt/keycloak/providers/token-id-mapper.jar
+        read_only: true
+        bind:
+          create_host_path: false
 
   dbmigrator:
     profiles: [ "dbmigrate" ]

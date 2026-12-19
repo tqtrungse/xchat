@@ -61,6 +61,7 @@ func Test_UserReader_Get(t *testing.T) {
 
 	createdAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	updatedAt := createdAt.Add(time.Hour)
+	retryAfter := createdAt.Add(15 * time.Minute)
 
 	query := fmt.Sprintf("^%s$", regexp.QuoteMeta(
 		"SELECT * FROM `users` WHERE id = ? LIMIT ?",
@@ -77,6 +78,8 @@ func Test_UserReader_Get(t *testing.T) {
 		"phone_hash",
 		"state",
 		"allow_search_phone",
+		"failed_attempts",
+		"retry_after",
 		"created_at",
 		"updated_at",
 	}
@@ -100,6 +103,8 @@ func Test_UserReader_Get(t *testing.T) {
 							phoneHash,
 							user.StateActive,
 							true,
+							uint8(0),
+							nil,
 							createdAt,
 							updatedAt,
 						),
@@ -123,7 +128,7 @@ func Test_UserReader_Get(t *testing.T) {
 			},
 			wantErr: false,
 		},
-		"Success (found + with locking)": {
+		"Success (found + with locking + failed attempts)": {
 			prepare: func(f *fields) {
 				f.sqlMock.
 					ExpectQuery(lockingQuery).
@@ -141,6 +146,8 @@ func Test_UserReader_Get(t *testing.T) {
 							phoneHash,
 							user.StateActive,
 							true,
+							uint8(5),
+							retryAfter,
 							createdAt,
 							updatedAt,
 						),
@@ -159,6 +166,8 @@ func Test_UserReader_Get(t *testing.T) {
 				PhoneHash:          phoneHash,
 				State:              user.StateActive,
 				AllowSearchPhone:   true,
+				FailedAttempts:     5,
+				RetryAfter:         retryAfter,
 				CreatedAt:          createdAt,
 				UpdatedAt:          updatedAt,
 			},

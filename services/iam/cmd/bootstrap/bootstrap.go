@@ -76,6 +76,7 @@ func Run(ctx, abort context.Context, env config.Env) (retErr error) {
 		ctx,
 		loader,
 		httpConfig.WriteTimeout,
+		httpConfig.OIDCIssuer,
 		secretReader,
 		logger,
 		rejections,

@@ -8,6 +8,7 @@ package route
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"xchat/services/iam/internal/adapter/http/claims"
@@ -18,6 +19,7 @@ import (
 	"xchat/pkg/httpx"
 	"xchat/pkg/log"
 	slicepool "xchat/pkg/pool/slice"
+	"xchat/pkg/ratelimit"
 	"xchat/pkg/reject"
 
 	"github.com/gin-gonic/gin"
@@ -41,10 +43,11 @@ const (
 // device for the user in the token. The use case creates the user if it does
 // not exist.
 type RegisterDeviceHandler struct {
-	usecase    DeviceRegisterer
-	timeout    time.Duration
-	logger     *log.Logger
-	rejections *reject.Stats[rejection.Reason]
+	usecase     DeviceRegisterer
+	timeout     time.Duration
+	logger      *log.Logger
+	rejections  *reject.Stats[rejection.Reason]
+	rateLimiter *ratelimit.Limiter[user.ID]
 
 	// clearBuffer clears a buffer of the request and gives it back to the pool.
 	// The buffers hold the password digest and the keys. The default is
@@ -55,18 +58,21 @@ type RegisterDeviceHandler struct {
 
 // NewRegisterDeviceHandler makes a RegisterDeviceHandler. The caller must give all
 // arguments. timeout is the deadline of the use case. A timeout of zero or less
-// disables the deadline.
+// disables the deadline. rateLimiter limits the number of register requests of
+// one user. The handler checks it before it reads the body.
 func NewRegisterDeviceHandler(
 	usecase DeviceRegisterer,
 	timeout time.Duration,
 	logger *log.Logger,
 	rejections *reject.Stats[rejection.Reason],
+	rateLimiter *ratelimit.Limiter[user.ID],
 ) *RegisterDeviceHandler {
 	return &RegisterDeviceHandler{
 		usecase:     usecase,
 		timeout:     timeout,
 		logger:      logger,
 		rejections:  rejections,
+		rateLimiter: rateLimiter,
 		clearBuffer: slicepool.PutZeroed,
 	}
 }
@@ -92,6 +98,13 @@ func (h *RegisterDeviceHandler) handle(c *gin.Context) {
 
 	phoneHash, hasPhoneHash := requirePhoneHash(c, h.rejections)
 	if !hasPhoneHash {
+		return
+	}
+
+	// The check comes after the token checks, so a token that is not valid does
+	// not use the quota of the user. It comes before the body, so a rejected
+	// request does not read the body or start the use case.
+	if !allowRateLimit(c, h.rateLimiter, h.rejections, registerDeviceRateLimitReasons, userID) {
 		return
 	}
 
@@ -167,7 +180,9 @@ func (h *RegisterDeviceHandler) handle(c *gin.Context) {
 // mapRegisterDeviceError converts an error of the use case to a response.
 //
 // A wrong credential and an invalid field give the same response. A client
-// cannot learn from the response whether the user exists.
+// cannot learn from the response whether the user exists. Only the rejection
+// stats count a wrong credential apart, so that an alert can find a password
+// guess.
 //
 // The phone_exists response does not tell a client about the phone number of
 // another person. The phone hash comes from the token, so the token proves that
@@ -175,12 +190,22 @@ func (h *RegisterDeviceHandler) handle(c *gin.Context) {
 // request body. The user must recover the account.
 func mapRegisterDeviceError(err error) usecaseFailure {
 	switch {
+	case errors.Is(err, register.ErrCredentialsRejected):
+		return usecaseFailure{
+			status:          http.StatusBadRequest,
+			code:            "invalid_request",
+			description:     register.ErrRequestInvalid.Error(),
+			reason:          register.ErrCredentialsRejected,
+			rejectionReason: rejection.RegisterCredential,
+		}
+
 	case errors.Is(err, register.ErrRequestInvalid):
 		return usecaseFailure{
-			status:      http.StatusBadRequest,
-			code:        "invalid_request",
-			description: register.ErrRequestInvalid.Error(),
-			reason:      register.ErrRequestInvalid,
+			status:          http.StatusBadRequest,
+			code:            "invalid_request",
+			description:     register.ErrRequestInvalid.Error(),
+			reason:          register.ErrRequestInvalid,
+			rejectionReason: rejection.RequestBody,
 		}
 
 	case errors.Is(err, register.ErrUserLocked):
@@ -226,6 +251,18 @@ func mapRegisterDeviceError(err error) usecaseFailure {
 			retryAfter:  retryAfterBusySeconds,
 		}
 
+	case errors.Is(err, register.ErrTooManyAttempts):
+		// The user comes from the token. Thus, the wait does not tell the client
+		// whether another user exists.
+		return usecaseFailure{
+			status:          http.StatusTooManyRequests,
+			code:            "too_many_attempts",
+			description:     register.ErrTooManyAttempts.Error(),
+			reason:          register.ErrTooManyAttempts,
+			rejectionReason: rejection.RegisterAttemptsWait,
+			retryAfter:      retryAfterAttemptsSeconds(err),
+		}
+
 	case errors.Is(err, register.ErrInternal):
 		return usecaseFailure{
 			status:      http.StatusInternalServerError,
@@ -241,4 +278,16 @@ func mapRegisterDeviceError(err error) usecaseFailure {
 			unexpected:  true,
 		}
 	}
+}
+
+// retryAfterAttemptsSeconds gives the Retry-After value for the wait in err, in
+// whole seconds. It rounds up, so that a client that obeys the header does not
+// arrive before the wait ends. The value is at least 1.
+func retryAfterAttemptsSeconds(err error) string {
+	var attemptsErr *register.TooManyAttemptsError
+	if !errors.As(err, &attemptsErr) || attemptsErr == nil {
+		return "1"
+	}
+	seconds := (attemptsErr.RetryAfter + time.Second - 1) / time.Second
+	return strconv.FormatInt(max(int64(seconds), 1), 10)
 }

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"regexp"
 	"testing"
+	"time"
 
 	"xchat/services/iam/internal/domain/user"
 
@@ -265,6 +266,121 @@ func Test_UserWriter_Create(t *testing.T) {
 				if errors.Is(err, notErr) {
 					t.Errorf("[datastore] userWriter.Create error = %v, must not match %v", err, notErr)
 				}
+			}
+		})
+	}
+}
+
+func Test_UserWriter_UpdateFailedAttempts(t *testing.T) {
+	t.Parallel()
+
+	type fields struct {
+		ctx     context.Context
+		sqlMock sqlmock.Sqlmock
+	}
+
+	type Args struct {
+		failedAttempts uint8
+		retryAfter     time.Time
+	}
+
+	type testcase struct {
+		prepare func(f *fields)
+		args    Args
+		wantErr bool
+	}
+
+	// The writer stores the retry time in UTC. The argument uses another time
+	// zone to check the conversion.
+	retryAfter := time.Date(2026, 12, 19, 17, 15, 0, 0, time.FixedZone("ICT", 7*60*60))
+	updateQuery := fmt.Sprintf("^%s$", regexp.QuoteMeta(
+		"UPDATE `users` SET `failed_attempts`=?,`retry_after`=?,`updated_at`=? WHERE id = ?",
+	))
+
+	testCases := map[string]testcase{
+		"Success (failure with a wait)": {
+			prepare: func(f *fields) {
+				f.sqlMock.
+					ExpectExec(updateQuery).
+					WithArgs(
+						uint8(5),
+						retryAfter.UTC(),
+						sqlmock.AnyArg(),
+						testUserID[:],
+					).
+					WillReturnResult(sqlmock.NewResult(0, 1))
+			},
+			args: Args{
+				failedAttempts: 5,
+				retryAfter:     retryAfter,
+			},
+		},
+		"Success (reset writes NULL)": {
+			prepare: func(f *fields) {
+				f.sqlMock.
+					ExpectExec(updateQuery).
+					WithArgs(
+						uint8(0),
+						nil,
+						sqlmock.AnyArg(),
+						testUserID[:],
+					).
+					WillReturnResult(sqlmock.NewResult(0, 1))
+			},
+			args: Args{
+				failedAttempts: 0,
+			},
+		},
+		"Error": {
+			prepare: func(f *fields) {
+				f.sqlMock.
+					ExpectExec(updateQuery).
+					WithArgs(
+						uint8(1),
+						nil,
+						sqlmock.AnyArg(),
+						testUserID[:],
+					).
+					WillReturnError(errors.New("expected error"))
+			},
+			args: Args{
+				failedAttempts: 1,
+			},
+			wantErr: true,
+		},
+	}
+
+	for description, tc := range testCases {
+		t.Run(description, func(t *testing.T) {
+			db, sqlMock := mocks.NewMysql(t)
+			mocks.Setup(t, db)
+
+			f := &fields{
+				ctx:     t.Context(),
+				sqlMock: sqlMock,
+			}
+
+			doneSqlMock := mocks.ExpectTransactionSqlMock(
+				t,
+				f.sqlMock,
+				func() {
+					tc.prepare(f)
+				},
+				tc.wantErr,
+			)
+			defer doneSqlMock()
+
+			var (
+				err    error
+				writer = NewWriter()
+			)
+
+			err = db.Transaction(f.ctx, sql.TxSourcePrimary, func(dbCtx context.Context) error {
+				err = writer.UpdateFailedAttempts(dbCtx, testUserID, tc.args.failedAttempts, tc.args.retryAfter)
+				return err
+			})
+			if (err != nil) != tc.wantErr {
+				t.Errorf("[datastore] userWriter.UpdateFailedAttempts error = %v, wantErr %v", err, tc.wantErr)
 			}
 		})
 	}

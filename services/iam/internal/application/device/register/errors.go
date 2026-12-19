@@ -5,7 +5,10 @@
 
 package register
 
-import "errors"
+import (
+	"errors"
+	"time"
+)
 
 // The use case returns these errors to the HTTP adapter.
 var (
@@ -17,7 +20,29 @@ var (
 	ErrDeviceExists        = errors.New("device is already registered or peer-pub/identity-pub is already in use")
 	ErrInternal            = errors.New("internal error")
 	ErrBusy                = errors.New("retry again")
+	ErrTooManyAttempts     = errors.New("too many failed credential attempts")
+
+	// ErrCredentialsRejected marks an ErrRequestInvalid that comes from a wrong
+	// credential, username, or phone hash. An error with it also matches
+	// ErrRequestInvalid. The response must be the same as for ErrRequestInvalid.
+	// The HTTP adapter uses the mark only for the rejection stats.
+	ErrCredentialsRejected = errors.New("credentials are rejected")
 )
+
+// TooManyAttemptsError is the error for a user that must wait before the next
+// credential check. errors.Is(err, ErrTooManyAttempts) is true for it.
+type TooManyAttemptsError struct {
+	// RetryAfter is the time that remains before the next credential check.
+	RetryAfter time.Duration
+}
+
+func (e *TooManyAttemptsError) Error() string {
+	return ErrTooManyAttempts.Error()
+}
+
+func (e *TooManyAttemptsError) Unwrap() error {
+	return ErrTooManyAttempts
+}
 
 // The PasswordHasher port returns these errors to the use case. They are not
 // errors of the use case. mapPasswordError converts them.

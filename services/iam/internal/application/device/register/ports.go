@@ -7,6 +7,7 @@ package register
 
 import (
 	"context"
+	"time"
 
 	"xchat/services/iam/internal/domain/device"
 	"xchat/services/iam/internal/domain/user"
@@ -39,6 +40,11 @@ type UserReader interface {
 
 type UserWriter interface {
 	Create(dbCtx context.Context, user user.Info) error
+
+	// UpdateFailedAttempts writes the number of failed credential checks and the
+	// retry time of the user. A zero retryAfter means no wait. The caller must
+	// hold the lock of the user row.
+	UpdateFailedAttempts(dbCtx context.Context, userID user.ID, failedAttempts uint8, retryAfter time.Time) error
 }
 
 type DeviceReader interface {

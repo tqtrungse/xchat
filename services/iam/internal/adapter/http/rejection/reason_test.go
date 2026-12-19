@@ -21,6 +21,10 @@ func TestNames(t *testing.T) {
 	}
 	require.Equal(t, "iam_auth_header", labels[AuthHeader])
 	require.Equal(t, "iam_response_write", labels[ResponseWrite])
-	require.Equal(t, "iam_rate_limit", labels[RateLimit])
-	require.Equal(t, "iam_rate_limit_capacity", labels[RateLimitCapacity])
+	require.Equal(t, "iam_issue_ticket_rate_limit", labels[IssueTicketRateLimit])
+	require.Equal(t, "iam_issue_ticket_rate_limit_capacity", labels[IssueTicketRateLimitCapacity])
+	require.Equal(t, "iam_register_rate_limit", labels[RegisterRateLimit])
+	require.Equal(t, "iam_register_rate_limit_capacity", labels[RegisterRateLimitCapacity])
+	require.Equal(t, "iam_register_credential", labels[RegisterCredential])
+	require.Equal(t, "iam_register_attempts_wait", labels[RegisterAttemptsWait])
 }

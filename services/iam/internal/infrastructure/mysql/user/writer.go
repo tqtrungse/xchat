@@ -8,6 +8,7 @@ package user
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"xchat/services/iam/internal/domain/user"
 
@@ -67,4 +68,34 @@ func (w *Writer) Create(dbCtx context.Context, info user.Info) error {
 	default:
 		return err
 	}
+}
+
+// UpdateFailedAttempts writes the number of failed credential checks and the
+// retry time of the user. A zero retryAfter writes NULL. The value is stored in
+// UTC.
+func (w *Writer) UpdateFailedAttempts(
+	dbCtx context.Context,
+	userID user.ID,
+	failedAttempts uint8,
+	retryAfter time.Time,
+) error {
+	db, err := sql.ExtractDB(dbCtx)
+	if err != nil {
+		return err
+	}
+
+	var storedRetryAfter *time.Time
+	if !retryAfter.IsZero() {
+		utcRetryAfter := retryAfter.UTC()
+		storedRetryAfter = &utcRetryAfter
+	}
+
+	return db.(*gorm.DB).
+		Model(&User{}).
+		Where("id = ?", userID).
+		Updates(map[string]any{
+			"failed_attempts": failedAttempts,
+			"retry_after":     storedRetryAfter,
+		}).
+		Error
 }

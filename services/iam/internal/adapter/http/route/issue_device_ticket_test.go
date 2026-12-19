@@ -249,8 +249,12 @@ func (f *issueDeviceTicketFixture) requireRejections(t *testing.T, want map[reje
 		rejection.AuthToken,
 		rejection.RequestBody,
 		rejection.ResponseWrite,
-		rejection.RateLimit,
-		rejection.RateLimitCapacity,
+		rejection.IssueTicketRateLimit,
+		rejection.IssueTicketRateLimitCapacity,
+		rejection.RegisterRateLimit,
+		rejection.RegisterRateLimitCapacity,
+		rejection.RegisterCredential,
+		rejection.RegisterAttemptsWait,
 	} {
 		require.EqualValues(t, want[reason], f.rejections.Count(reason), "reason %d", reason)
 	}
@@ -568,7 +572,7 @@ func TestIssueDeviceTicketRateLimited(t *testing.T) {
 		second.Body.String(),
 	)
 	require.NotEmpty(t, second.Header().Get("Retry-After"))
-	f.requireRejections(t, map[rejection.Reason]uint64{rejection.RateLimit: 1})
+	f.requireRejections(t, map[rejection.Reason]uint64{rejection.IssueTicketRateLimit: 1})
 }
 
 // TestIssueDeviceTicketRateLimiterOverloaded checks that a full limiter table
@@ -612,7 +616,7 @@ func TestIssueDeviceTicketRateLimiterOverloaded(t *testing.T) {
 	require.NotEmpty(t, recorder.Header().Get("Retry-After"))
 	// A full table must not count as a user quota, so an alert can tell server
 	// overload from user abuse.
-	f.requireRejections(t, map[rejection.Reason]uint64{rejection.RateLimitCapacity: 1})
+	f.requireRejections(t, map[rejection.Reason]uint64{rejection.IssueTicketRateLimitCapacity: 1})
 }
 
 func TestIssueDeviceTicketNilResponse(t *testing.T) {

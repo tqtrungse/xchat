@@ -46,3 +46,5 @@ profile.cov
 scripts/affected/affected
 # Keys, certificates, tokens, and results of the load test
 scripts/loadtest/.data/
+# Keycloak provider JARs that scripts/local/infra.sh builds
+deploy/auth/local/providers/

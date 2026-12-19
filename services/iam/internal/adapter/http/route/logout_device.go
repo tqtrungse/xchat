@@ -24,8 +24,8 @@ import (
 	"go.uber.org/zap"
 )
 
-// LogoutHandler handles POST /api/logout. It records the access token as
-// revoked and answers the Auth0 logout URL.
+// LogoutHandler handles POST /api/device/logout. It records the access token
+// as revoked and answers the logout URL of the identity provider.
 type LogoutHandler struct {
 	usecase    LogoutUsecase
 	timeout    time.Duration
@@ -53,7 +53,7 @@ func NewLogoutHandler(
 // Mount registers the route on group. group must run the authentication
 // middleware, because the handler reads the claims that it attaches.
 func (h *LogoutHandler) Mount(group *gin.RouterGroup) {
-	group.POST("/logout", h.handle)
+	group.POST("/device/logout", h.handle)
 }
 
 func (h *LogoutHandler) handle(c *gin.Context) {

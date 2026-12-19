@@ -201,13 +201,16 @@ func TestDeviceRegisterRegisterRejectsInvalidKey(t *testing.T) {
 	resp, err := f.register.Register(t.Context(), testIdentity(), req)
 	require.ErrorIs(t, err, ErrRequestInvalid)
 	require.ErrorIs(t, err, ticket.ErrIdentityPubInvalid)
+	// An invalid field is not a password guess, so the error has no mark.
+	require.NotErrorIs(t, err, ErrCredentialsRejected)
 	require.Nil(t, resp)
 }
 
 // TestDeviceRegisterRegisterExistingUserCredentialError checks that Register
 // maps each error of the credential check of an existing user one time. The
-// check runs on the locked row, so the transaction runs and fails before it
-// writes a device.
+// check runs on the locked row. A wrong credential writes the failed check, and
+// the transaction commits this write. A server error rolls back the transaction.
+// No device is written.
 func TestDeviceRegisterRegisterExistingUserCredentialError(t *testing.T) {
 	publicKey, _, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
@@ -224,12 +227,15 @@ func TestDeviceRegisterRegisterExistingUserCredentialError(t *testing.T) {
 		storedUser *user.Info
 		verifyErr  error
 		wantErr    error
+		// wantRecord is true if the use case writes a failed check.
+		wantRecord bool
 	}{
 		{
 			name:       "password mismatch",
 			storedUser: storedUser,
 			verifyErr:  ErrPasswordMismatch,
 			wantErr:    ErrRequestInvalid,
+			wantRecord: true,
 		},
 		{
 			name:       "unknown password key version",
@@ -241,23 +247,29 @@ func TestDeviceRegisterRegisterExistingUserCredentialError(t *testing.T) {
 			name:       "username mismatch",
 			storedUser: &otherUsername,
 			wantErr:    ErrRequestInvalid,
+			wantRecord: true,
 		},
 		{
 			name:       "phone hash mismatch",
 			storedUser: &otherPhoneHash,
 			wantErr:    ErrRequestInvalid,
+			wantRecord: true,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newRegisterFixture(t, nil, nil)
 			f.expectRead(false, test.storedUser, nil)
-			gomock.InOrder(
+			calls := []any{
 				f.expectRead(true, test.storedUser, nil),
 				f.passwordHasher.
 					EXPECT().
 					Verify(req.Password, test.storedUser.PasswordHash, test.storedUser.PasswordKeyVersion).
 					Return(test.verifyErr),
-			)
+			}
+			if test.wantRecord {
+				calls = append(calls, f.expectFailedAttemptsUpdate(1, time.Time{}, nil))
+			}
+			gomock.InOrder(calls...)
 
 			resp, err := f.register.Register(t.Context(), testIdentity(), req)
 			require.ErrorIs(t, err, test.wantErr)
@@ -266,6 +278,12 @@ func TestDeviceRegisterRegisterExistingUserCredentialError(t *testing.T) {
 			}
 			require.Nil(t, resp)
 			require.Empty(t, f.devices)
+			require.Len(t, f.callbackErrs, 1)
+			if test.wantRecord {
+				require.NoError(t, f.callbackErrs[0], "the transaction must commit the failed check")
+			} else {
+				require.Error(t, f.callbackErrs[0])
+			}
 		})
 	}
 }
@@ -288,6 +306,9 @@ func validPhoneHash() []byte {
 }
 
 var (
+	// testNow is the current time of the use case in the tests.
+	testNow = time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+
 	// testUserID is the user ID of testIdentity.
 	testUserID = mustParseUserID("0193c8a0-6f2e-7a3b-9c4d-5e6f7a8b9c0d")
 
@@ -475,6 +496,10 @@ type registerFixture struct {
 	users   []user.Info
 	devices []device.Info
 
+	// callbackErrs records the result of each transaction callback. A nil result
+	// commits the transaction, and an error rolls it back.
+	callbackErrs []error
+
 	// commitErr is the error that the transaction mock returns after the
 	// callback succeeds. It simulates an error at commit.
 	commitErr error
@@ -518,6 +543,7 @@ func newRegisterFixture(t *testing.T, userWriterErr, deviceWriterErr error) *reg
 		Transaction(gomock.Any(), sql.TxSourcePrimary, gomock.Any()).
 		DoAndReturn(func(ctx context.Context, _ sql.TxSource, fn func(context.Context) error) error {
 			err := fn(ctx)
+			f.callbackErrs = append(f.callbackErrs, err)
 			if err != nil {
 				return err
 			}
@@ -563,7 +589,21 @@ func newRegisterFixture(t *testing.T, userWriterErr, deviceWriterErr error) *reg
 		f.deviceReader,
 		f.deviceWriter,
 	)
+	f.register.now = func() time.Time { return testNow }
 	return f
+}
+
+// expectFailedAttemptsUpdate expects one write of the failed credential checks
+// of the user of testIdentity.
+func (f *registerFixture) expectFailedAttemptsUpdate(
+	failedAttempts uint8,
+	retryAfter time.Time,
+	err error,
+) *gomock.Call {
+	return f.userWriter.
+		EXPECT().
+		UpdateFailedAttempts(gomock.Any(), testUserID, failedAttempts, retryAfter).
+		Return(err)
 }
 
 // expectRead expects one read of the user. In a transaction, the locking read
@@ -627,6 +667,9 @@ func TestDeviceRegisterRegisterLocksExistingUser(t *testing.T) {
 		// readsDevice is true if the use case reads the device and counts the
 		// devices after the checks of the user.
 		readsDevice bool
+		// recordsFailure is true if the credential check fails and the use case
+		// writes the failed check.
+		recordsFailure bool
 		// numDevices is the result of the count. The device limit is 5.
 		numDevices     uint8
 		wantErr        error
@@ -667,20 +710,23 @@ func TestDeviceRegisterRegisterLocksExistingUser(t *testing.T) {
 		{
 			// The check uses the locked row, so a new password gives a mismatch
 			// and not a temporary error.
-			name:      "password hash changes before the locking read",
-			locked:    &otherPasswordHash,
-			verifyErr: ErrPasswordMismatch,
-			wantErr:   ErrRequestInvalid,
+			name:           "password hash changes before the locking read",
+			locked:         &otherPasswordHash,
+			verifyErr:      ErrPasswordMismatch,
+			recordsFailure: true,
+			wantErr:        ErrRequestInvalid,
 		},
 		{
-			name:    "username changes before the locking read",
-			locked:  &otherUsername,
-			wantErr: ErrRequestInvalid,
+			name:           "username changes before the locking read",
+			locked:         &otherUsername,
+			recordsFailure: true,
+			wantErr:        ErrRequestInvalid,
 		},
 		{
-			name:    "phone hash changes before the locking read",
-			locked:  &otherPhoneHash,
-			wantErr: ErrRequestInvalid,
+			name:           "phone hash changes before the locking read",
+			locked:         &otherPhoneHash,
+			recordsFailure: true,
+			wantErr:        ErrRequestInvalid,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -702,6 +748,12 @@ func TestDeviceRegisterRegisterLocksExistingUser(t *testing.T) {
 						verifyCall,
 						f.expectDeviceRead(req, nil, nil),
 						f.expectCount(test.numDevices, nil),
+					)
+				} else if test.recordsFailure {
+					gomock.InOrder(
+						f.expectRead(true, test.locked, nil),
+						verifyCall,
+						f.expectFailedAttemptsUpdate(1, time.Time{}, nil),
 					)
 				} else {
 					gomock.InOrder(

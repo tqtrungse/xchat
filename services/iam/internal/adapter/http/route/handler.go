@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"xchat/services/iam/internal/adapter/http/claims"
@@ -19,6 +20,7 @@ import (
 	"xchat/pkg/httpx"
 	"xchat/pkg/log"
 	slicepool "xchat/pkg/pool/slice"
+	"xchat/pkg/ratelimit"
 	"xchat/pkg/reject"
 
 	"github.com/gin-gonic/gin"
@@ -58,6 +60,56 @@ func requirePhoneHash(
 		return nil, false
 	}
 	return phoneHash, true
+}
+
+// rateLimitReasons are the rejection reasons of the limiter of one route. Each
+// route has its own reasons, so that an alert can tell which route rejects.
+type rateLimitReasons struct {
+	// quota counts the requests that the quota of the user rejects.
+	quota rejection.Reason
+
+	// capacity counts the requests that a full limiter table rejects.
+	capacity rejection.Reason
+}
+
+var (
+	issueDeviceTicketRateLimitReasons = rateLimitReasons{
+		quota:    rejection.IssueTicketRateLimit,
+		capacity: rejection.IssueTicketRateLimitCapacity,
+	}
+	registerDeviceRateLimitReasons = rateLimitReasons{
+		quota:    rejection.RegisterRateLimit,
+		capacity: rejection.RegisterRateLimitCapacity,
+	}
+)
+
+// allowRateLimit checks the rate limit of userID. If limiter rejects the
+// request, allowRateLimit records the rejection with a reason of reasons,
+// writes the error response, and returns false. The caller must stop.
+//
+// A full limiter table is a server problem, not a user quota, so it answers
+// 503 and has its own rejection reason. Any other rejection answers 429.
+func allowRateLimit(
+	c *gin.Context,
+	limiter *ratelimit.Limiter[user.ID],
+	rejections *reject.Stats[rejection.Reason],
+	reasons rateLimitReasons,
+	userID user.ID,
+) bool {
+	decision := limiter.Allow(userID)
+	if decision.Reason == ratelimit.Allowed {
+		return true
+	}
+
+	c.Header("Retry-After", strconv.Itoa(decision.RetryAfter))
+	if decision.Overloaded() {
+		rejections.Record(reasons.capacity, nil)
+		httpx.RespondError(c, http.StatusServiceUnavailable, "busy", errServerBusy.Error())
+	} else {
+		rejections.Record(reasons.quota, nil)
+		httpx.RespondError(c, http.StatusTooManyRequests, "too_many_requests", errRateLimited.Error())
+	}
+	return false
 }
 
 // withTimeout gives a copy of ctx with a deadline after timeout. If timeout is
@@ -128,9 +180,14 @@ type usecaseFailure struct {
 	code        string
 	description string
 
-	// reason is not nil if the client sent a request that is not valid. The
-	// handler records it in the rejection stats.
+	// reason is not nil if the handler records the request in the rejection
+	// stats, for example a request that is not valid.
 	reason error
+
+	// rejectionReason is the counter of the rejection stats for reason. It must
+	// be set when reason is not nil. The zero value is AuthHeader, so do not
+	// omit it.
+	rejectionReason rejection.Reason
 
 	// retryAfter is the value of the Retry-After header. Optional.
 	retryAfter string
@@ -156,7 +213,7 @@ func respondUsecaseFailure(
 ) {
 	switch {
 	case failure.reason != nil:
-		rejections.Record(rejection.RequestBody, failure.reason)
+		rejections.Record(failure.rejectionReason, failure.reason)
 
 	case failure.unexpected:
 		logger.Error(

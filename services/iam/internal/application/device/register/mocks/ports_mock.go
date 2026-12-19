@@ -12,6 +12,7 @@ package mocks
 import (
 	context "context"
 	reflect "reflect"
+	time "time"
 	device "xchat/services/iam/internal/domain/device"
 	user "xchat/services/iam/internal/domain/user"
 
@@ -200,6 +201,20 @@ func (m *MockUserWriter) Create(dbCtx context.Context, arg1 user.Info) error {
 func (mr *MockUserWriterMockRecorder) Create(dbCtx, arg1 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Create", reflect.TypeOf((*MockUserWriter)(nil).Create), dbCtx, arg1)
+}
+
+// UpdateFailedAttempts mocks base method.
+func (m *MockUserWriter) UpdateFailedAttempts(dbCtx context.Context, userID user.ID, failedAttempts uint8, retryAfter time.Time) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateFailedAttempts", dbCtx, userID, failedAttempts, retryAfter)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UpdateFailedAttempts indicates an expected call of UpdateFailedAttempts.
+func (mr *MockUserWriterMockRecorder) UpdateFailedAttempts(dbCtx, userID, failedAttempts, retryAfter any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateFailedAttempts", reflect.TypeOf((*MockUserWriter)(nil).UpdateFailedAttempts), dbCtx, userID, failedAttempts, retryAfter)
 }
 
 // MockDeviceReader is a mock of DeviceReader interface.

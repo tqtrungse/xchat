@@ -25,11 +25,13 @@ import (
 	"xchat/services/iam/internal/adapter/http/rejection"
 	"xchat/services/iam/internal/adapter/http/route/mocks"
 	"xchat/services/iam/internal/application/device/register"
+	"xchat/services/iam/internal/domain/user"
 
 	"xchat/pkg/httpx"
 	"xchat/pkg/jwt"
 	"xchat/pkg/log"
 	slicepool "xchat/pkg/pool/slice"
+	"xchat/pkg/ratelimit"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -40,20 +42,34 @@ func TestMapRegisterDeviceError(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range []struct {
-		name           string
-		err            error
-		wantStatus     int
-		wantCode       string
-		wantRejection  bool
-		wantUnexpected bool
-		wantRetryAfter string
+		name          string
+		err           error
+		wantStatus    int
+		wantCode      string
+		wantRejection bool
+		// wantRejectionReason is the counter of the rejection. It is checked
+		// only if wantRejection is true.
+		wantRejectionReason rejection.Reason
+		wantUnexpected      bool
+		wantRetryAfter      string
 	}{
 		{
-			name:          "invalid request",
-			err:           register.ErrRequestInvalid,
-			wantStatus:    nethttp.StatusBadRequest,
-			wantCode:      "invalid_request",
-			wantRejection: true,
+			name:                "invalid request",
+			err:                 register.ErrRequestInvalid,
+			wantStatus:          nethttp.StatusBadRequest,
+			wantCode:            "invalid_request",
+			wantRejection:       true,
+			wantRejectionReason: rejection.RequestBody,
+		},
+		{
+			// The response is the same as for an invalid field. Only the
+			// rejection counter differs.
+			name:                "wrong credentials",
+			err:                 fmt.Errorf("%w: %w", register.ErrRequestInvalid, register.ErrCredentialsRejected),
+			wantStatus:          nethttp.StatusBadRequest,
+			wantCode:            "invalid_request",
+			wantRejection:       true,
+			wantRejectionReason: rejection.RegisterCredential,
 		},
 		{
 			name:       "user locked",
@@ -93,6 +109,50 @@ func TestMapRegisterDeviceError(t *testing.T) {
 			wantRetryAfter: retryAfterBusySeconds,
 		},
 		{
+			name: "too many attempts",
+			err: &register.TooManyAttemptsError{
+				RetryAfter: 15 * time.Minute,
+			},
+			wantStatus:          nethttp.StatusTooManyRequests,
+			wantCode:            "too_many_attempts",
+			wantRejection:       true,
+			wantRejectionReason: rejection.RegisterAttemptsWait,
+			wantRetryAfter:      "900",
+		},
+		{
+			// A client that obeys the header must not arrive before the wait ends.
+			name: "too many attempts rounds the wait up",
+			err: &register.TooManyAttemptsError{
+				RetryAfter: 1500 * time.Millisecond,
+			},
+			wantStatus:          nethttp.StatusTooManyRequests,
+			wantCode:            "too_many_attempts",
+			wantRejection:       true,
+			wantRejectionReason: rejection.RegisterAttemptsWait,
+			wantRetryAfter:      "2",
+		},
+		{
+			name: "too many attempts with less than a second",
+			err: &register.TooManyAttemptsError{
+				RetryAfter: time.Millisecond,
+			},
+			wantStatus:          nethttp.StatusTooManyRequests,
+			wantCode:            "too_many_attempts",
+			wantRejection:       true,
+			wantRejectionReason: rejection.RegisterAttemptsWait,
+			wantRetryAfter:      "1",
+		},
+		{
+			// Only the sentinel, without the wait.
+			name:                "too many attempts without a wait",
+			err:                 register.ErrTooManyAttempts,
+			wantStatus:          nethttp.StatusTooManyRequests,
+			wantCode:            "too_many_attempts",
+			wantRejection:       true,
+			wantRejectionReason: rejection.RegisterAttemptsWait,
+			wantRetryAfter:      "1",
+		},
+		{
 			name:       "internal",
 			err:        register.ErrInternal,
 			wantStatus: nethttp.StatusInternalServerError,
@@ -119,6 +179,13 @@ func TestMapRegisterDeviceError(t *testing.T) {
 			require.Equal(t, test.wantStatus, got.status)
 			require.Equal(t, test.wantCode, got.code)
 			require.Equal(t, test.wantRejection, got.reason != nil)
+			if test.wantRejection {
+				require.Equal(t, test.wantRejectionReason, got.rejectionReason)
+			}
+			// A wrong credential and an invalid field must give the same body.
+			if test.wantCode == "invalid_request" {
+				require.Equal(t, register.ErrRequestInvalid.Error(), got.description)
+			}
 			require.Equal(t, test.wantUnexpected, got.unexpected)
 			require.Equal(t, test.wantRetryAfter, got.retryAfter)
 
@@ -169,11 +236,26 @@ func newRegisterDeviceFixtureWithTimeout(
 	middleware ...gin.HandlerFunc,
 ) *registerDeviceFixture {
 	t.Helper()
+	return newRegisterDeviceFixtureWithRateLimiter(
+		t, timeout, newPermissiveRateLimiter(), claims, middleware...,
+	)
+}
+
+// newRegisterDeviceFixtureWithRateLimiter makes the fixture with rateLimiter as
+// the rate limiter of the handler.
+func newRegisterDeviceFixtureWithRateLimiter(
+	t *testing.T,
+	timeout time.Duration,
+	rateLimiter *ratelimit.Limiter[user.ID],
+	claims *jwt.ExtClaims[claims.Info],
+	middleware ...gin.HandlerFunc,
+) *registerDeviceFixture {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 
 	usecase := mocks.NewMockDeviceRegisterer(gomock.NewController(t))
 	logger, rejections, logPath := newTestDepsWithLog(t)
-	handler := NewRegisterDeviceHandler(usecase, timeout, logger, rejections)
+	handler := NewRegisterDeviceHandler(usecase, timeout, logger, rejections, rateLimiter)
 
 	engine := gin.New()
 	group := engine.Group("/api")
@@ -266,9 +348,119 @@ func (f *registerDeviceFixture) requireRejections(t *testing.T, want map[rejecti
 		rejection.AuthToken,
 		rejection.RequestBody,
 		rejection.ResponseWrite,
+		rejection.IssueTicketRateLimit,
+		rejection.IssueTicketRateLimitCapacity,
+		rejection.RegisterRateLimit,
+		rejection.RegisterRateLimitCapacity,
+		rejection.RegisterCredential,
+		rejection.RegisterAttemptsWait,
 	} {
 		require.EqualValues(t, want[reason], f.rejections.Count(reason), "reason %d", reason)
 	}
+}
+
+// TestRegisterDeviceRateLimited checks that a user who exceeds the burst gets
+// 429 and that the handler does not call the use case a second time. The mock
+// fails the test if the handler calls the use case for the blocked request,
+// because expectRegister expects exactly one call.
+func TestRegisterDeviceRateLimited(t *testing.T) {
+	limiter := ratelimit.New[user.ID](ratelimit.Config{
+		Interval:   time.Hour,
+		Burst:      1,
+		MaxEntries: 10,
+	})
+	f := newRegisterDeviceFixtureWithRateLimiter(t, testUsecaseTimeout, limiter, testToken(testUserIDText))
+	f.expectRegister(nil, &register.Response{DeviceID: "42"}, nil)
+
+	first := f.post(validRegisterDeviceBody)
+	require.Equal(t, nethttp.StatusCreated, first.Code)
+
+	second := f.post(validRegisterDeviceBody)
+	require.Equal(t, nethttp.StatusTooManyRequests, second.Code)
+	require.JSONEq(
+		t,
+		`{"error":"too_many_requests","error_description":"too many requests"}`,
+		second.Body.String(),
+	)
+	require.NotEmpty(t, second.Header().Get("Retry-After"))
+	f.requireRejections(t, map[rejection.Reason]uint64{rejection.RegisterRateLimit: 1})
+}
+
+// TestRegisterDeviceRateLimitAfterTokenChecks checks that a token without the
+// phone hash gets 401 and does not use the quota of the user. The burst is 1,
+// so the valid request after it must still reach the use case.
+func TestRegisterDeviceRateLimitAfterTokenChecks(t *testing.T) {
+	limiter := ratelimit.New[user.ID](ratelimit.Config{
+		Interval:   time.Hour,
+		Burst:      1,
+		MaxEntries: 10,
+	})
+
+	// dropPhoneHash lets a request act as a token without the phone hash,
+	// without a second fixture that would need its own usecase mock.
+	dropPhoneHash := func(c *gin.Context) {
+		if c.GetHeader("X-Test-No-Phone-Hash") != "" {
+			httpx.SetClaims(c, testTokenWithPhoneHash(testUserIDText, nil))
+		}
+		c.Next()
+	}
+	f := newRegisterDeviceFixtureWithRateLimiter(
+		t, testUsecaseTimeout, limiter, testToken(testUserIDText), dropPhoneHash,
+	)
+	f.expectRegister(nil, &register.Response{DeviceID: "42"}, nil)
+
+	request := httptest.NewRequest(nethttp.MethodPost, "/api/device/register", strings.NewReader(validRegisterDeviceBody))
+	request.Header.Set("X-Test-No-Phone-Hash", "1")
+	recorder := httptest.NewRecorder()
+	f.engine.ServeHTTP(recorder, request)
+	require.Equal(t, nethttp.StatusUnauthorized, recorder.Code)
+
+	valid := f.post(validRegisterDeviceBody)
+	require.Equal(t, nethttp.StatusCreated, valid.Code)
+	f.requireRejections(t, map[rejection.Reason]uint64{rejection.AuthToken: 1})
+}
+
+// TestRegisterDeviceRateLimiterOverloaded checks that a full limiter table
+// answers 503, because that is a server problem, not a quota of the first user.
+// The handler must not call the use case for the second user, because
+// expectRegister expects exactly one call, for the first user.
+func TestRegisterDeviceRateLimiterOverloaded(t *testing.T) {
+	limiter := ratelimit.New[user.ID](ratelimit.Config{
+		Interval:   time.Hour,
+		Burst:      1,
+		MaxEntries: 1,
+	})
+
+	// overrideUser lets the second request act as another user, without a
+	// second fixture that would need its own usecase mock.
+	overrideUser := func(c *gin.Context) {
+		if userID := c.GetHeader("X-Test-User-ID"); userID != "" {
+			httpx.SetClaims(c, testToken(userID))
+		}
+		c.Next()
+	}
+	f := newRegisterDeviceFixtureWithRateLimiter(
+		t, testUsecaseTimeout, limiter, testToken(testUserIDText), overrideUser,
+	)
+	f.expectRegister(nil, &register.Response{DeviceID: "42"}, nil)
+
+	first := f.post(validRegisterDeviceBody)
+	require.Equal(t, nethttp.StatusCreated, first.Code)
+
+	request := httptest.NewRequest(nethttp.MethodPost, "/api/device/register", strings.NewReader(validRegisterDeviceBody))
+	request.Header.Set("X-Test-User-ID", "0193c8a0-6f2e-7a3b-9c4d-5e6f7a8b9c0e")
+	recorder := httptest.NewRecorder()
+	f.engine.ServeHTTP(recorder, request)
+
+	require.Equal(t, nethttp.StatusServiceUnavailable, recorder.Code)
+	require.JSONEq(
+		t,
+		`{"error":"busy","error_description":"retry again"}`,
+		recorder.Body.String(),
+	)
+	require.NotEmpty(t, recorder.Header().Get("Retry-After"))
+	// The ticket route has other labels, so an alert can tell the routes apart.
+	f.requireRejections(t, map[rejection.Reason]uint64{rejection.RegisterRateLimitCapacity: 1})
 }
 
 func TestRegisterDeviceSuccess(t *testing.T) {
@@ -633,6 +825,29 @@ func TestRegisterDeviceUsecaseErrors(t *testing.T) {
 			wantStatus:     nethttp.StatusServiceUnavailable,
 			wantJSON:       `{"error":"busy","error_description":"retry again"}`,
 			wantRetryAfter: retryAfterBusySeconds,
+		},
+		{
+			name: "too many attempts",
+			err: &register.TooManyAttemptsError{
+				RetryAfter: 24 * time.Hour,
+			},
+			wantStatus:     nethttp.StatusTooManyRequests,
+			wantJSON:       `{"error":"too_many_attempts","error_description":"too many failed credential attempts"}`,
+			wantRetryAfter: "86400",
+			wantRejections: map[rejection.Reason]uint64{
+				rejection.RegisterAttemptsWait: 1,
+			},
+		},
+		{
+			// The body is the same as for an invalid field. Only the counter
+			// differs, so that an alert can find a password guess.
+			name:       "wrong credentials",
+			err:        fmt.Errorf("%w: %w", register.ErrRequestInvalid, register.ErrCredentialsRejected),
+			wantStatus: nethttp.StatusBadRequest,
+			wantJSON:   `{"error":"invalid_request","error_description":"invalid client request"}`,
+			wantRejections: map[rejection.Reason]uint64{
+				rejection.RegisterCredential: 1,
+			},
 		},
 		{
 			name:       "unknown error does not leak its text",

@@ -60,11 +60,17 @@ func New(
 // IssueTicket issues a ticket for the device in req. The device must belong to the
 // user with ID userID. The device and the user must be active.
 //
-// Issue returns ErrRequestInvalid if the device ID is not valid. It returns
-// ErrDeviceNotFound if the device does not exist, is deleted, or belongs to
-// another user. It returns ErrDeviceInactive if the device or the user is not
-// active. It returns ErrBusy if the deadline of ctx expires before the read
-// of the device ends. It returns ErrInternal for any other failure.
+// IssueTicket returns ErrRequestInvalid if the device ID is not valid. It
+// returns ErrDeviceNotFound if the device does not exist, is deleted, or belongs
+// to another user. It returns ErrTokenRevoked if revoked_tokens has a row for
+// tokenID that has not expired. It returns ErrDeviceInactive if the device or
+// the user is not active. It returns ErrBusy if the deadline of ctx expires
+// before the read of the device ends. It returns ErrInternal for any other
+// failure.
+//
+// The checks run in this order. A device of another user thus gives
+// ErrDeviceNotFound also for a revoked token, as the device-ticket spec
+// defines.
 func (u *Usecase) IssueTicket(
 	ctx context.Context,
 	tokenID token.ID,

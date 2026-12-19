@@ -8,7 +8,6 @@ package route
 import (
 	"errors"
 	"net/http"
-	"strconv"
 	"time"
 
 	"xchat/services/iam/internal/adapter/http/claims"
@@ -68,29 +67,6 @@ func (h *IssueDeviceTicketHandler) Mount(group *gin.RouterGroup) {
 	group.POST("/device/ticket", h.handle)
 }
 
-// allowTicketRequest checks the rate limit of userID. If the limiter rejects
-// the request, allowTicketRequest records the rejection, writes the error
-// response, and returns false. The caller must stop.
-//
-// A full limiter table is a server problem, not a user quota, so it answers
-// 503 and has its own rejection reason. Any other rejection answers 429.
-func (h *IssueDeviceTicketHandler) allowTicketRequest(c *gin.Context, userID user.ID) bool {
-	decision := h.rateLimiter.Allow(userID)
-	if decision.Reason == ratelimit.Allowed {
-		return true
-	}
-
-	c.Header("Retry-After", strconv.Itoa(decision.RetryAfter))
-	if decision.Overloaded() {
-		h.rejections.Record(rejection.RateLimitCapacity, nil)
-		httpx.RespondError(c, http.StatusServiceUnavailable, "busy", errServerBusy.Error())
-	} else {
-		h.rejections.Record(rejection.RateLimit, nil)
-		httpx.RespondError(c, http.StatusTooManyRequests, "too_many_requests", errRateLimited.Error())
-	}
-	return false
-}
-
 func (h *IssueDeviceTicketHandler) handle(c *gin.Context) {
 	authClaims, authenticated := claims.Authenticated(c)
 	if !authenticated {
@@ -110,7 +86,7 @@ func (h *IssueDeviceTicketHandler) handle(c *gin.Context) {
 		return
 	}
 
-	if !h.allowTicketRequest(c, userID) {
+	if !allowRateLimit(c, h.rateLimiter, h.rejections, issueDeviceTicketRateLimitReasons, userID) {
 		return
 	}
 
@@ -174,10 +150,11 @@ func mapIssueDeviceTicketError(err error) usecaseFailure {
 	switch {
 	case errors.Is(err, issueticket.ErrRequestInvalid):
 		return usecaseFailure{
-			status:      http.StatusBadRequest,
-			code:        "invalid_request",
-			description: issueticket.ErrRequestInvalid.Error(),
-			reason:      issueticket.ErrRequestInvalid,
+			status:          http.StatusBadRequest,
+			code:            "invalid_request",
+			description:     issueticket.ErrRequestInvalid.Error(),
+			reason:          issueticket.ErrRequestInvalid,
+			rejectionReason: rejection.RequestBody,
 		}
 
 	case errors.Is(err, issueticket.ErrDeviceNotFound):

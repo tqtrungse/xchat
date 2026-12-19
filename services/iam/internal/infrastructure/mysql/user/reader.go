@@ -46,7 +46,7 @@ func (r *Reader) Get(dbCtx context.Context, userID user.ID, locking bool) (*user
 		return nil, err
 	}
 
-	return &user.Info{
+	info := &user.Info{
 		ID:                 record.ID,
 		ExternalID:         record.ExternalID,
 		Username:           record.Username,
@@ -57,7 +57,12 @@ func (r *Reader) Get(dbCtx context.Context, userID user.ID, locking bool) (*user
 		AllowSearchPhone:   record.AllowSearchPhone,
 		CreatedAt:          record.CreatedAt,
 		UpdatedAt:          record.UpdatedAt,
-	}, nil
+		FailedAttempts:     record.FailedAttempts,
+	}
+	if record.RetryAfter != nil {
+		info.RetryAfter = *record.RetryAfter
+	}
+	return info, nil
 }
 
 func (r *Reader) CountDevices(dbCtx context.Context, userID user.ID) (uint8, error) {

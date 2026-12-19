@@ -37,8 +37,8 @@ type DeviceTicketIssuer interface {
 	) (*issueticket.Response, error)
 }
 
-// LogoutUsecase is the use case that the handler of POST /api/logout calls.
-// *logout.Usecase implements it.
+// LogoutUsecase is the use case that the handler of POST /api/device/logout
+// calls. *logout.Usecase implements it.
 type LogoutUsecase interface {
 	Logout(
 		ctx context.Context,
