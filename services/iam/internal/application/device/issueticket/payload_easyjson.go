@@ -114,6 +114,19 @@ func easyjsonA8a797f8DecodeXchatServicesIamInternalApplicationDeviceIssueticket1
 			} else {
 				out.DeviceID = string(in.String())
 			}
+		case "timestamp":
+			if in.IsNull() {
+				in.Skip()
+			} else {
+				out.Timestamp = int64(in.Int64())
+			}
+		case "signature":
+			if in.IsNull() {
+				in.Skip()
+				out.Signature = nil
+			} else {
+				out.Signature = in.Bytes()
+			}
 		default:
 			in.SkipRecursive()
 		}
@@ -132,6 +145,16 @@ func easyjsonA8a797f8EncodeXchatServicesIamInternalApplicationDeviceIssueticket1
 		const prefix string = ",\"device_id\":"
 		out.RawString(prefix[1:])
 		out.String(string(in.DeviceID))
+	}
+	{
+		const prefix string = ",\"timestamp\":"
+		out.RawString(prefix)
+		out.Int64(int64(in.Timestamp))
+	}
+	{
+		const prefix string = ",\"signature\":"
+		out.RawString(prefix)
+		out.Base64Bytes(in.Signature)
 	}
 	out.RawByte('}')
 }

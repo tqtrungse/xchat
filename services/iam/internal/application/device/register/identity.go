@@ -15,7 +15,7 @@ type Identity struct {
 	UserID user.ID
 
 	// ExternalID is the "sub" claim of the token. Register stores it for a new
-	// user.
+	// user and compares it with the stored value for an existing user.
 	ExternalID string
 
 	// PhoneHash is the HMAC-SHA256 of the phone number, truncated to 128 bits.

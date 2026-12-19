@@ -7,6 +7,7 @@ package route
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"net"
@@ -37,7 +38,17 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-const validIssueDeviceTicketBody = `{"device_id":"1234"}`
+const (
+	validIssueDeviceTicketTimestamp int64 = 1700000000
+	validIssueDeviceTicketSignature       = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+	validIssueDeviceTicketBody            = `{"device_id":"1234","timestamp":1700000000,"signature":"` + validIssueDeviceTicketSignature + `"}`
+)
+
+var validIssueDeviceTicketRequest = issueticket.Request{
+	DeviceID:  "1234",
+	Timestamp: validIssueDeviceTicketTimestamp,
+	Signature: make([]byte, ed25519.SignatureSize),
+}
 
 // newTestTicketResponse makes a response. The ticket comes from slicepool, as
 // the ticket of the real use case does.
@@ -219,7 +230,7 @@ func (f *issueDeviceTicketFixture) expectIssueTicket(resp *issueticket.Response,
 			gomock.Not(gomock.Nil()),
 			testTokenID,
 			testUserID,
-			issueticket.Request{DeviceID: "1234"},
+			validIssueDeviceTicketRequest,
 		).
 		Return(resp, err)
 }
@@ -524,7 +535,7 @@ func TestIssueDeviceTicketUsecaseDeadline(t *testing.T) {
 
 			var usecaseCtx context.Context
 			f.usecase.EXPECT().
-				IssueTicket(gomock.Any(), testTokenID, testUserID, issueticket.Request{DeviceID: "1234"}).
+				IssueTicket(gomock.Any(), testTokenID, testUserID, validIssueDeviceTicketRequest).
 				DoAndReturn(func(ctx context.Context, _ token.ID, _ user.ID, _ issueticket.Request) (*issueticket.Response, error) {
 					usecaseCtx = ctx
 					deadline, hasDeadline := ctx.Deadline()

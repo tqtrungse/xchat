@@ -30,8 +30,8 @@ import (
 const credentialSize = 32
 
 // errRejectedCredentials is the error of Register for a wrong credential,
-// username, or phone hash of an existing user. It matches ErrRequestInvalid and
-// ErrCredentialsRejected.
+// username, phone hash, or external ID of an existing user. It matches
+// ErrRequestInvalid and ErrCredentialsRejected.
 var errRejectedCredentials = fmt.Errorf("%w: %w", ErrRequestInvalid, ErrCredentialsRejected)
 
 // failedAttemptError tells checkAndCreateDevice that lockAndCheck wrote a
@@ -194,10 +194,10 @@ func (u *Usecase) verifyInput(
 func (u *Usecase) verifyCredentials(
 	storedUser *user.Info,
 	req *Request,
-	phoneHash []byte,
+	identity *Identity,
 ) error {
-	// The credential check always runs, even if the username or the phone is
-	// wrong. Therefore, the response time does not show the cause.
+	// The credential check always runs, even if the username, phone hash, or
+	// external ID is wrong. Therefore, the response time does not show the cause.
 	err := u.passwordHasher.Verify(
 		req.Password,
 		storedUser.PasswordHash,
@@ -207,8 +207,12 @@ func (u *Usecase) verifyCredentials(
 		bytesconv.StringToBytes(req.Username),
 		bytesconv.StringToBytes(storedUser.Username),
 	)
-	phoneHashMatch := subtle.ConstantTimeCompare(phoneHash, storedUser.PhoneHash)
-	identityOK := usernameMatch&phoneHashMatch == 1
+	phoneHashMatch := subtle.ConstantTimeCompare(identity.PhoneHash, storedUser.PhoneHash)
+	externalIDMatch := subtle.ConstantTimeCompare(
+		bytesconv.StringToBytes(identity.ExternalID),
+		bytesconv.StringToBytes(storedUser.ExternalID),
+	)
+	identityOK := usernameMatch&phoneHashMatch&externalIDMatch == 1
 
 	if err != nil {
 		return u.mapPasswordError(err)
@@ -344,7 +348,7 @@ func (u *Usecase) checkAndCreateDevice(
 		err              error
 	)
 	err = u.runTransaction(ctx, func(dbCtx context.Context) error {
-		existingDeviceID, err = u.lockAndCheck(dbCtx, identity.UserID, req, identity.PhoneHash)
+		existingDeviceID, err = u.lockAndCheck(dbCtx, identity, req)
 		// An error of the callback rolls back the transaction. The failed
 		// credential check must stay, so the callback returns no error here.
 		if errors.As(err, &failedAttempt) {
@@ -418,11 +422,10 @@ func (u *Usecase) runTransaction(
 // returns a failedAttemptError. The caller must commit the transaction.
 func (u *Usecase) lockAndCheck(
 	dbCtx context.Context,
-	userID user.ID,
+	identity *Identity,
 	req *Request,
-	phoneHash []byte,
 ) (device.ID, error) {
-	locked, err := u.userReader.Get(dbCtx, userID, true)
+	locked, err := u.userReader.Get(dbCtx, identity.UserID, true)
 	if err != nil {
 		return 0, u.mapDatabaseError(dbCtx, "failed to read user", err)
 	}
@@ -443,7 +446,7 @@ func (u *Usecase) lockAndCheck(
 
 	// The check uses the row that this transaction holds. Thus, the stored
 	// credentials cannot change between the check and the insert.
-	err = u.verifyCredentials(locked, req, phoneHash)
+	err = u.verifyCredentials(locked, req, identity)
 	if errors.Is(err, ErrRequestInvalid) {
 		return 0, u.recordFailedAttempt(dbCtx, locked)
 	}
@@ -479,7 +482,7 @@ func (u *Usecase) lockAndCheck(
 		// A request that the client sent again finds the device of the first
 		// request. The device check comes before the device limit, so that
 		// the user with the maximum number of devices also gets the ID.
-		if storedDevice.UserID == userID &&
+		if storedDevice.UserID == identity.UserID &&
 			bytes.Equal(storedDevice.PeerPub, req.DevicePeerPub) &&
 			storedDevice.State == device.StateActive {
 			return storedDevice.ID, nil
@@ -491,7 +494,7 @@ func (u *Usecase) lockAndCheck(
 	}
 
 	// The count uses the read view of the device read above.
-	numDevices, err := u.userReader.CountDevices(dbCtx, userID)
+	numDevices, err := u.userReader.CountDevices(dbCtx, identity.UserID)
 	if err != nil {
 		return 0, u.mapDatabaseError(dbCtx, "failed to count devices in user", err)
 	}

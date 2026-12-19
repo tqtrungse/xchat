@@ -58,15 +58,18 @@ func New(
 }
 
 // IssueTicket issues a ticket for the device in req. The device must belong to the
-// user with ID userID. The device and the user must be active.
+// user with ID userID. The device and the user must be active. IAM verifies
+// req.Signature over the token ID, the device ID, and req.Timestamp with the
+// stored identity public key of the device. req.Timestamp must be within
+// ticket.RequestTimestampSkew of the IAM clock.
 //
-// IssueTicket returns ErrRequestInvalid if the device ID is not valid. It
-// returns ErrDeviceNotFound if the device does not exist, is deleted, or belongs
-// to another user. It returns ErrTokenRevoked if revoked_tokens has a row for
-// tokenID that has not expired. It returns ErrDeviceInactive if the device or
-// the user is not active. It returns ErrBusy if the deadline of ctx expires
-// before the read of the device ends. It returns ErrInternal for any other
-// failure.
+// IssueTicket returns ErrRequestInvalid if the device ID, timestamp, or
+// signature is not valid. It returns ErrDeviceNotFound if the device does not
+// exist, is deleted, or belongs to another user. It returns ErrTokenRevoked if
+// revoked_tokens has a row for tokenID that has not expired. It returns
+// ErrDeviceInactive if the device or the user is not active. It returns ErrBusy
+// if the deadline of ctx expires before the read of the device ends. It returns
+// ErrInternal for any other failure.
 //
 // The checks run in this order. A device of another user thus gives
 // ErrDeviceNotFound also for a revoked token, as the device-ticket spec
@@ -79,6 +82,11 @@ func (u *Usecase) IssueTicket(
 ) (*Response, error) {
 	id, err := strconv.ParseUint(req.DeviceID, 10, 64)
 	if err != nil || id == 0 {
+		return nil, ErrRequestInvalid
+	}
+
+	if !validRequestTimestamp(req.Timestamp, time.Now().Unix()) ||
+		!ticket.IsSignatureLenValid(len(req.Signature)) {
 		return nil, ErrRequestInvalid
 	}
 
@@ -109,6 +117,25 @@ func (u *Usecase) IssueTicket(
 	}
 	if deviceMeta.UserState != user.StateActive || deviceMeta.State != device.StateActive {
 		return nil, ErrDeviceInactive
+	}
+
+	err = ticket.VerifyRequestSignature(
+		deviceMeta.IdentityPub,
+		tokenID,
+		id,
+		req.Timestamp,
+		req.Signature,
+	)
+	if err != nil {
+		if !errors.Is(err, ticket.ErrIdentityPubInvalid) {
+			return nil, ErrRequestInvalid
+		}
+		u.logger.Error(
+			"stored device identity key is invalid",
+			zap.Error(err),
+			zap.Uint64("id", id),
+		)
+		return nil, ErrInternal
 	}
 
 	now := time.Now()
@@ -143,4 +170,14 @@ func (u *Usecase) IssueTicket(
 		Ticket: wire,
 		Hub:    u.hub,
 	}, nil
+}
+
+// validRequestTimestamp reports whether timestamp is within
+// ticket.RequestTimestampSkew of now, a Unix time in seconds.
+func validRequestTimestamp(timestamp, now int64) bool {
+	if timestamp <= 0 {
+		return false
+	}
+	skew := int64(ticket.RequestTimestampSkew / time.Second)
+	return timestamp >= now-skew && timestamp <= now+skew
 }

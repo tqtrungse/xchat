@@ -221,6 +221,8 @@ func TestDeviceRegisterRegisterExistingUserCredentialError(t *testing.T) {
 	otherUsername.Username = "other"
 	otherPhoneHash := *storedUser
 	otherPhoneHash.PhoneHash = bytes.Repeat([]byte{'x'}, testPhoneHashLength)
+	otherExternalID := *storedUser
+	otherExternalID.ExternalID = "auth0|external-2"
 
 	for _, test := range []struct {
 		name       string
@@ -252,6 +254,12 @@ func TestDeviceRegisterRegisterExistingUserCredentialError(t *testing.T) {
 		{
 			name:       "phone hash mismatch",
 			storedUser: &otherPhoneHash,
+			wantErr:    ErrRequestInvalid,
+			wantRecord: true,
+		},
+		{
+			name:       "external ID mismatch",
+			storedUser: &otherExternalID,
 			wantErr:    ErrRequestInvalid,
 			wantRecord: true,
 		},
@@ -342,6 +350,7 @@ func testIdentity() *Identity {
 func activeStoredUser(req *Request) *user.Info {
 	return &user.Info{
 		ID:                 testUserID,
+		ExternalID:         testExternalID,
 		Username:           req.Username,
 		PasswordKeyVersion: 2,
 		PhoneHash:          validPhoneHash(),
@@ -370,6 +379,7 @@ func TestDeviceRegisterValidateUserPassword(t *testing.T) {
 	t.Cleanup(func() { _ = closeFn() })
 
 	storedUser := user.Info{
+		ExternalID:         testExternalID,
 		Username:           "username",
 		PhoneHash:          validPhoneHash(),
 		PasswordKeyVersion: 2,
@@ -415,7 +425,7 @@ func TestDeviceRegisterValidateUserPassword(t *testing.T) {
 			}
 			req := validRegisterRequest(nil)
 
-			err := register.verifyCredentials(&storedUser, req, storedUser.PhoneHash)
+			err := register.verifyCredentials(&storedUser, req, testIdentity())
 			if test.wantErr == nil {
 				require.NoError(t, err)
 				return
@@ -659,6 +669,8 @@ func TestDeviceRegisterRegisterLocksExistingUser(t *testing.T) {
 	otherUsername.Username = "other"
 	otherPhoneHash := *activeUser
 	otherPhoneHash.PhoneHash = bytes.Repeat([]byte{'x'}, testPhoneHashLength)
+	otherExternalID := *activeUser
+	otherExternalID.ExternalID = "auth0|external-2"
 
 	for _, test := range []struct {
 		name      string
@@ -695,6 +707,7 @@ func TestDeviceRegisterRegisterLocksExistingUser(t *testing.T) {
 			name: "locking read finds a locked user",
 			locked: &user.Info{
 				ID:                 testUserID,
+				ExternalID:         testExternalID,
 				Username:           req.Username,
 				PasswordKeyVersion: 2,
 				PhoneHash:          validPhoneHash(),
@@ -725,6 +738,12 @@ func TestDeviceRegisterRegisterLocksExistingUser(t *testing.T) {
 		{
 			name:           "phone hash changes before the locking read",
 			locked:         &otherPhoneHash,
+			recordsFailure: true,
+			wantErr:        ErrRequestInvalid,
+		},
+		{
+			name:           "external ID changes before the locking read",
+			locked:         &otherExternalID,
 			recordsFailure: true,
 			wantErr:        ErrRequestInvalid,
 		},

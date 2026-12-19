@@ -23,7 +23,7 @@ var (
 	ErrTooManyAttempts     = errors.New("too many failed credential attempts")
 
 	// ErrCredentialsRejected marks an ErrRequestInvalid that comes from a wrong
-	// credential, username, or phone hash. An error with it also matches
+	// credential, username, phone hash, or external ID. An error with it also matches
 	// ErrRequestInvalid. The response must be the same as for ErrRequestInvalid.
 	// The HTTP adapter uses the mark only for the rejection stats.
 	ErrCredentialsRejected = errors.New("credentials are rejected")

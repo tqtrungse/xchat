@@ -26,8 +26,8 @@ import (
 	"go.uber.org/zap"
 )
 
-// maxIssueDeviceTicketBodyBytes limits the request body. A valid request has
-// one device ID, so it takes less than 100 bytes.
+// maxIssueDeviceTicketBodyBytes limits the request body. A valid request has a
+// device ID, a timestamp, and a signature, so it takes less than 300 bytes.
 const maxIssueDeviceTicketBodyBytes = 1 << 10
 
 // IssueDeviceTicketHandler handles POST /api/device/ticket. It issues a ticket

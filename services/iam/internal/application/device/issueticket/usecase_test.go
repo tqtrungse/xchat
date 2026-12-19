@@ -13,6 +13,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -78,12 +79,43 @@ func validHub() hub.Descriptor {
 	}
 }
 
-func newIdentityPub(t *testing.T) []byte {
+func newIdentityKey(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
 	t.Helper()
 
-	identityPub, _, err := ed25519.GenerateKey(nil)
+	identityPub, identityPrivate, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
-	return identityPub
+	return identityPub, identityPrivate
+}
+
+// unsignedRequest gives a request that passes the timestamp and signature
+// length checks. Tests that need a valid signature must use signedRequest.
+func unsignedRequest() issueticket.Request {
+	return issueticket.Request{
+		DeviceID:  "21",
+		Timestamp: time.Now().Unix(),
+		Signature: make([]byte, ed25519.SignatureSize),
+	}
+}
+
+// signedRequest gives a request for deviceID with a valid signature by
+// identityPrivate over tokenID, deviceID, and timestamp.
+func signedRequest(
+	t *testing.T,
+	identityPrivate ed25519.PrivateKey,
+	tokenID token.ID,
+	deviceID string,
+	timestamp int64,
+) issueticket.Request {
+	t.Helper()
+
+	id, err := strconv.ParseUint(deviceID, 10, 64)
+	require.NoError(t, err)
+	message := ticket.RequestSigningMessage([16]byte(tokenID), id, timestamp)
+	return issueticket.Request{
+		DeviceID:  deviceID,
+		Timestamp: timestamp,
+		Signature: ed25519.Sign(identityPrivate, message[:]),
+	}
 }
 
 type fixture struct {
@@ -174,8 +206,164 @@ func TestIssueRejectsInvalidDeviceID(t *testing.T) {
 	}
 }
 
+func TestIssueRejectsInvalidTimestampAndSignature(t *testing.T) {
+	now := time.Now().Unix()
+	skew := int64(ticket.RequestTimestampSkew / time.Second)
+
+	for _, tc := range []struct {
+		name      string
+		timestamp int64
+		signature []byte
+	}{
+		{
+			name:      "zero timestamp",
+			timestamp: 0,
+			signature: make([]byte, ed25519.SignatureSize),
+		},
+		{
+			name:      "negative timestamp",
+			timestamp: -1,
+			signature: make([]byte, ed25519.SignatureSize),
+		},
+		{
+			name:      "timestamp too old",
+			timestamp: now - 2*skew,
+			signature: make([]byte, ed25519.SignatureSize),
+		},
+		{
+			name:      "timestamp too far ahead",
+			timestamp: now + 2*skew,
+			signature: make([]byte, ed25519.SignatureSize),
+		},
+		{
+			name:      "missing signature",
+			timestamp: now,
+		},
+		{
+			name:      "short signature",
+			timestamp: now,
+			signature: make([]byte, ed25519.SignatureSize-1),
+		},
+		{
+			name:      "long signature",
+			timestamp: now,
+			signature: make([]byte, ed25519.SignatureSize+1),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The fixture sets no expectation. Thus a read of the database fails
+			// the test.
+			f := newFixture(t, validHub())
+
+			request := issueticket.Request{
+				DeviceID:  "21",
+				Timestamp: tc.timestamp,
+				Signature: tc.signature,
+			}
+			resp, err := f.issuer.IssueTicket(context.Background(), testTokenID, testUserID, request)
+			require.ErrorIs(t, err, issueticket.ErrRequestInvalid)
+			require.Nil(t, resp)
+		})
+	}
+}
+
+func TestIssueRejectsInvalidSignature(t *testing.T) {
+	now := time.Now().Unix()
+	identityPub, identityPrivate := newIdentityKey(t)
+	_, otherIdentityPrivate := newIdentityKey(t)
+	otherTokenID := mustParseTokenID("f47ac10b-58cc-4372-a567-0e02b2c3d478")
+
+	valid := signedRequest(t, identityPrivate, testTokenID, "21", now)
+	flippedBit := valid
+	flippedBit.Signature = bytes.Clone(valid.Signature)
+	flippedBit.Signature[0] ^= 0xff
+
+	wrongDeviceSignature := signedRequest(t, identityPrivate, testTokenID, "22", now)
+	wrongDeviceSignature.DeviceID = "21"
+
+	wrongTimestampSignature := signedRequest(t, identityPrivate, testTokenID, "21", now-1)
+	wrongTimestampSignature.Timestamp = now
+
+	for _, tc := range []struct {
+		name    string
+		request issueticket.Request
+	}{
+		{
+			name:    "signature from another key",
+			request: signedRequest(t, otherIdentityPrivate, testTokenID, "21", now),
+		},
+		{
+			name:    "signature over another token",
+			request: signedRequest(t, identityPrivate, otherTokenID, "21", now),
+		},
+		{
+			name:    "signature over another device",
+			request: wrongDeviceSignature,
+		},
+		{
+			name:    "signature over another timestamp",
+			request: wrongTimestampSignature,
+		},
+		{
+			name:    "signature with a flipped bit",
+			request: flippedBit,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, validHub())
+			f.expectRead(
+				&issueticket.DeviceMeta{
+					UserID:      testUserID,
+					UserState:   user.StateActive,
+					State:       device.StateActive,
+					IdentityPub: identityPub,
+				},
+				nil,
+			)
+
+			resp, err := f.issuer.IssueTicket(context.Background(), testTokenID, testUserID, tc.request)
+			require.ErrorIs(t, err, issueticket.ErrRequestInvalid)
+			require.Nil(t, resp)
+		})
+	}
+}
+
+func TestIssueRejectsInvalidStoredIdentityKey(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		identityPub []byte
+	}{
+		{
+			name:        "wrong length",
+			identityPub: make([]byte, ed25519.PublicKeySize-1),
+		},
+		{
+			name:        "non-canonical encoding",
+			identityPub: bytes.Repeat([]byte{0xff}, ed25519.PublicKeySize),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, validHub())
+			f.expectRead(
+				&issueticket.DeviceMeta{
+					UserID:      testUserID,
+					UserState:   user.StateActive,
+					State:       device.StateActive,
+					IdentityPub: tc.identityPub,
+				},
+				nil,
+			)
+
+			resp, err := f.issuer.IssueTicket(context.Background(), testTokenID, testUserID, unsignedRequest())
+			require.ErrorIs(t, err, issueticket.ErrInternal)
+			require.Nil(t, resp)
+			require.Contains(t, f.logs(t), "stored device identity key is invalid")
+		})
+	}
+}
+
 func TestIssueRejectsDevice(t *testing.T) {
-	identityPub := newIdentityPub(t)
+	identityPub, _ := newIdentityKey(t)
 
 	for _, tc := range []struct {
 		name       string
@@ -252,7 +440,7 @@ func TestIssueRejectsDevice(t *testing.T) {
 			f := newFixture(t, validHub())
 			f.expectRead(tc.deviceMeta, tc.readErr)
 
-			resp, err := f.issuer.IssueTicket(context.Background(), testTokenID, testUserID, issueticket.Request{DeviceID: "21"})
+			resp, err := f.issuer.IssueTicket(context.Background(), testTokenID, testUserID, unsignedRequest())
 			require.ErrorIs(t, err, tc.wantErr)
 			require.Nil(t, resp)
 		})
@@ -306,7 +494,7 @@ func TestIssueLogsReadError(t *testing.T) {
 			ctx, cancel := tc.makeCtx()
 			defer cancel()
 
-			resp, err := f.issuer.IssueTicket(ctx, testTokenID, testUserID, issueticket.Request{DeviceID: "21"})
+			resp, err := f.issuer.IssueTicket(ctx, testTokenID, testUserID, unsignedRequest())
 			require.ErrorIs(t, err, tc.wantErr)
 			require.Nil(t, resp)
 
@@ -322,13 +510,14 @@ func TestIssueLogsReadError(t *testing.T) {
 }
 
 func TestIssueHidesSignError(t *testing.T) {
+	identityPub, identityPrivate := newIdentityKey(t)
 	f := newFixture(t, validHub())
 	f.expectRead(
 		&issueticket.DeviceMeta{
 			UserID:      testUserID,
 			UserState:   user.StateActive,
 			State:       device.StateActive,
-			IdentityPub: newIdentityPub(t),
+			IdentityPub: identityPub,
 		},
 		nil,
 	)
@@ -336,7 +525,8 @@ func TestIssueHidesSignError(t *testing.T) {
 		Sign(gomock.Any()).
 		Return(nil, ticket.ErrTicketInvalid)
 
-	resp, err := f.issuer.IssueTicket(context.Background(), testTokenID, testUserID, issueticket.Request{DeviceID: "21"})
+	request := signedRequest(t, identityPrivate, testTokenID, "21", time.Now().Unix())
+	resp, err := f.issuer.IssueTicket(context.Background(), testTokenID, testUserID, request)
 	require.ErrorIs(t, err, issueticket.ErrInternal)
 	require.NotErrorIs(t, err, ticket.ErrTicketInvalid)
 	require.Nil(t, resp)
@@ -345,7 +535,7 @@ func TestIssueHidesSignError(t *testing.T) {
 func TestIssueSuccess(t *testing.T) {
 	hubDescriptor := validHub()
 	originalHubKey := bytes.Clone(hubDescriptor.PublicKey)
-	identityPub := newIdentityPub(t)
+	identityPub, identityPrivate := newIdentityKey(t)
 	wire := []byte("signed ticket")
 
 	f := newFixture(t, hubDescriptor)
@@ -367,8 +557,9 @@ func TestIssueSuccess(t *testing.T) {
 			return wire, nil
 		})
 
+	request := signedRequest(t, identityPrivate, testTokenID, "21", time.Now().Unix())
 	before := time.Now().Unix()
-	resp, err := f.issuer.IssueTicket(context.Background(), testTokenID, testUserID, issueticket.Request{DeviceID: "21"})
+	resp, err := f.issuer.IssueTicket(context.Background(), testTokenID, testUserID, request)
 	after := time.Now().Unix()
 	require.NoError(t, err)
 	require.NotNil(t, resp)
@@ -379,7 +570,7 @@ func TestIssueSuccess(t *testing.T) {
 	require.GreaterOrEqual(t, signedInfo.IssuedAt, before)
 	require.LessOrEqual(t, signedInfo.IssuedAt, after)
 	require.Equal(t, int64(ticket.MaxTTL/time.Second), signedInfo.ExpiresAt-signedInfo.IssuedAt)
-	require.Equal(t, identityPub, signedInfo.IdentityPub[:])
+	require.Equal(t, []byte(identityPub), signedInfo.IdentityPub[:])
 	require.Equal(t, originalHubKey, signedInfo.HubPublicKey[:])
 	require.Equal(t, "xchat-hub", signedInfo.HubAudience)
 	require.Equal(t, uint32(7), signedInfo.HubKeyID)
